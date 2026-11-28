@@ -28,7 +28,7 @@
     "active": true,
     "targets": "all",
     "publisher": "Davilize contributors",
-    "category": "BusinessApplication",
+    "category": "Business",
     "shortDescription": "Local-first business intelligence",
     "longDescription": "Design reports and dashboards over CSV, Parquet, Arrow, JSON, SQLite and PostgreSQL data, export them, and publish them.",
     "icon": [
