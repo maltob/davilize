@@ -49,7 +49,7 @@ const button =
   "min-h-7 rounded-md border border-border bg-surface px-3 py-1 text-sm font-medium hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent";
 const smallButton =
   "min-h-7 rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface-2 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent";
-const label = "text-xs font-semibold uppercase tracking-wide text-muted";
+const label = "text-xs font-medium text-muted";
 
 /** Space around a chart inside its card body: the body's padding, top and bottom. */
 const CARD_CHROME_PX = 16;

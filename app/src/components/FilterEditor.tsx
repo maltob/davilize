@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ParameterForm } from "./Parameters";
 import type { ColumnView, Filter, FilterOp, FilterScope, Parameter, Visual } from "../types";
 import {
   FILTER_OPS,
@@ -67,7 +68,7 @@ export function FilterEditor({ title, filters, columns, parameters, visual, onCh
 }
 
 /** One filter: its scope, field, condition and values. */
-function FilterRow({
+export function FilterRow({
   index,
   filter,
   visual,
@@ -75,6 +76,7 @@ function FilterRow({
   parameters,
   onChange,
   onRemove,
+  onNewParameter,
 }: {
   index: number;
   filter: Filter;
@@ -83,6 +85,8 @@ function FilterRow({
   parameters: Parameter[];
   onChange: (next: Filter) => void;
   onRemove: () => void;
+  /** Declares a parameter made from a value's "New parameter…" choice. Without it that choice is not offered. */
+  onNewParameter?: (param: Parameter) => void;
 }) {
   const scope = filterScope(filter);
   const options = filterFieldOptions(scope, visual, columns);
@@ -187,6 +191,7 @@ function FilterRow({
             draft={draft}
             parameters={parameters}
             numeric={family === "number"}
+            onNewParameter={onNewParameter}
             onChange={(next) => writeValues(drafts.map((d, j) => (j === i ? next : d)))}
             onRemove={slots === "list" && drafts.length > 1 ? () => writeValues(drafts.filter((_, j) => j !== i)) : undefined}
           />
@@ -213,6 +218,7 @@ function ValueRow({
   numeric,
   onChange,
   onRemove,
+  onNewParameter,
 }: {
   id: string;
   label: string;
@@ -221,7 +227,9 @@ function ValueRow({
   numeric: boolean;
   onChange: (next: ValueDraft) => void;
   onRemove?: () => void;
+  onNewParameter?: (param: Parameter) => void;
 }) {
+  const [creating, setCreating] = useState(false);
   const storedText = draft.kind === "text" ? draft.text : null;
   const [text, setText] = useState(storedText ?? "");
   // Follow edits made elsewhere (a removed filter shifts rows), but keep typing in progress.
@@ -246,13 +254,14 @@ function ValueRow({
         value={sourceValue}
         onChange={(e) => {
           const value = e.target.value;
-          if (value === "text") onChange({ kind: "text", text: "" });
+          if (value === "new") setCreating(true);
+          else if (value === "text") onChange({ kind: "text", text: "" });
           else if (value === "null") onChange({ kind: "null" });
           else onChange({ kind: "param", name: value.slice("param:".length) });
         }}
       >
         <option value="text">Typed value</option>
-        <option value="null">Empty (NULL)</option>
+        <option value="null">Empty</option>
         {parameters.map((p) => (
           <option key={p.name} value={`param:${p.name}`}>
             Parameter: {p.name}
@@ -261,6 +270,7 @@ function ValueRow({
         {draft.kind === "param" && !declared && (
           <option value={sourceValue}>Parameter: {draft.name} (not declared)</option>
         )}
+        {onNewParameter && <option value="new">New parameter…</option>}
       </select>
       {draft.kind === "text" && (
         <input
@@ -287,6 +297,21 @@ function ValueRow({
         >
           Remove value
         </button>
+      )}
+      {creating && onNewParameter && (
+        <div className="w-full">
+          <ParameterForm
+            initial={null}
+            takenNames={parameters.map((p) => p.name)}
+            usedBy={[]}
+            onSave={(param) => {
+              onNewParameter(param);
+              onChange({ kind: "param", name: param.name });
+              setCreating(false);
+            }}
+            onCancel={() => setCreating(false)}
+          />
+        </div>
       )}
     </div>
   );

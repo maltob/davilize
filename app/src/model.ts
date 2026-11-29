@@ -47,7 +47,7 @@ export const AGGREGATES: { value: PillAgg; label: string }[] = [
   { value: "max", label: "Maximum" },
   { value: "count", label: "Count" },
   { value: "count_distinct", label: "Count distinct" },
-  { value: "raw", label: "None (row values)" },
+  { value: "raw", label: "Don't aggregate" },
 ];
 
 export const CHART_TYPES: { value: Visual["chart"]; label: string }[] = [
@@ -76,7 +76,7 @@ export const FILTER_OPS: { value: FilterOp; label: string; slots: ValueSlots }[]
 
 export const FILTER_SCOPES: { value: FilterScope; label: string }[] = [
   { value: "row", label: "Rows" },
-  { value: "aggregate", label: "Totals (after grouping)" },
+  { value: "aggregate", label: "After totals" },
 ];
 
 export const PARAM_TYPES: { value: ParamType; label: string }[] = [
@@ -830,4 +830,42 @@ export function dashboardColumns(report: Report, dashboard: Dashboard, schemas: 
     }
   }
   return [...seen.values()];
+}
+
+/** A shelf chip's text, as peer tools word it: "region", "Sum of revenue", "Count of email (distinct)". */
+export function pillLabel(pill: Pill): string {
+  if (pill.kind === "dimension" || pill.agg === "raw") return pill.field;
+  if (pill.agg === "count_distinct") return `Count of ${pill.field} (distinct)`;
+  const name = AGGREGATES.find((a) => a.value === pill.agg)?.label ?? pill.agg;
+  return `${name} of ${pill.field}`;
+}
+
+/** One filter in a few words for its chip: "region is West", "units at least 5", "@region". */
+export function describeFilter(filter: Filter): string {
+  const show = (value: unknown): string => {
+    if (value && typeof value === "object" && "param" in value) return `@${String((value as { param: unknown }).param)}`;
+    if (value === null) return "empty";
+    return String(value);
+  };
+  const values = filter.values.map(show);
+  switch (filter.op) {
+    case "eq":
+      return `${filter.field} is ${values[0] ?? "…"}`;
+    case "ne":
+      return `${filter.field} is not ${values[0] ?? "…"}`;
+    case "in":
+      return values.length === 0
+        ? `${filter.field} is one of …`
+        : `${filter.field} is ${values.length <= 2 ? values.join(" or ") : `one of ${values.length} values`}`;
+    case "between":
+      return `${filter.field} ${values[0] ?? "…"} to ${values[1] ?? "…"}`;
+    case "is_null":
+      return `${filter.field} is empty`;
+    case "is_not_null":
+      return `${filter.field} is not empty`;
+    default: {
+      const op = FILTER_OPS.find((o) => o.value === filter.op)?.label ?? filter.op;
+      return `${filter.field} ${op} ${values[0] ?? "…"}`;
+    }
+  }
 }

@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { api, toApiError } from "../api";
 import { calcNameError, fieldUsers, withCalculatedField } from "../model";
 import type { CalculatedField, ColumnView, Report } from "../types";
-import { SectionToggle } from "./icons";
+import { Icon, SectionToggle } from "./icons";
+/** The small "+" beside a section title. */
+const addIcon =
+  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-text disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent";
+
 
 const control =
   "min-h-7 w-full rounded-md border border-border bg-surface px-2 py-1 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent";
@@ -21,7 +25,7 @@ interface Props {
 }
 
 /** Calculated fields of one dataset: list, add, edit and delete. */
-export function CalculatedFieldsSection({ report, reportPath, dataset, columns, onSave, onDelete }: Props) {
+export function CalculatedFieldsSection({ report, reportPath, dataset, columns, onSave, onDelete, newRequest }: Props & { newRequest?: number }) {
   const fields = report.datasets.find((d) => d.name === dataset)?.calculated_fields ?? [];
   // `null` means the form is closed; `original` is the name being edited, or null for a new field.
   const [editing, setEditing] = useState<{ original: string | null } | null>(null);
@@ -40,6 +44,14 @@ export function CalculatedFieldsSection({ report, reportPath, dataset, columns, 
     setEditing({ original: null });
   };
 
+  // The data panel's "+ New" menu asks for a new one by bumping `newRequest`.
+  useEffect(() => {
+    if (newRequest) startNew();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newRequest]);
+
+  if (fields.length === 0 && editing === null) return null;
+
   return (
     <section aria-labelledby="calc-heading" className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -51,15 +63,19 @@ export function CalculatedFieldsSection({ report, reportPath, dataset, columns, 
           headingId="calc-heading"
           onToggle={() => setOpen((value) => !value)}
         />
-        <button type="button" className={small} onClick={startNew} disabled={editing !== null}>
-          Add calculated field
+<button
+          type="button"
+          className={addIcon}
+          onClick={startNew}
+          disabled={editing !== null}
+          aria-label="Add calculated field"
+          title="Add calculated field"
+        >
+          <Icon name="plus" size={15} />
         </button>
       </div>
 
       <div id="calc-section" hidden={!open} className="space-y-1">
-      {fields.length === 0 && editing === null && (
-        <p className="px-2 text-xs text-muted">Example: revenue * 0.9</p>
-      )}
 
       {fields.length > 0 && (
         <ul className="flex flex-col gap-1" aria-label={`Calculated fields of ${dataset}`}>

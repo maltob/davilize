@@ -16,7 +16,10 @@ import { DataPanel, FIELD_MIME, type FieldTarget } from "./components/DataPanel"
 import { HelpDialog } from "./components/HelpDialog";
 import { Welcome } from "./components/Welcome";
 import { ParameterValuesBar } from "./components/Parameters";
-import { AxisShelves, FiltersCard, MarksCard, ShelvesHint } from "./components/Shelves";
+import { Icon } from "./components/icons";
+import { MenuButton } from "./components/Menu";
+import { CrowdedNote, StartChart } from "./components/CanvasHelp";
+import { AxisShelves, MarksCard, ShelvesHint } from "./components/Shelves";
 import { canRedo, canUndo, createHistory, push, redo, redoLabel, replace, undo, undoLabel, type History } from "./history";
 import { useDatasetTable, useRender } from "./hooks";
 import {
@@ -199,7 +202,6 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [engineStarting, setEngineStartingState] = useState(false);
   useEffect(() => onEngineStarting(setEngineStartingState), []);
-  const [exportFormat, setExportFormat] = useState("html");
   // Runtime values for the report's parameters. They are not saved in the .dvz.
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
   // The dashboard shown in the Report tab, or null for "All charts".
@@ -217,7 +219,34 @@ export default function App() {
   const table = useDatasetTable(dataOpen ? activeDataset : null, bottomTab);
 
   const savedVisual = draft ? report.visuals.find((v) => v.id === draft.id) : undefined;
-  const draftChanged = Boolean(draft) && (!savedVisual || JSON.stringify(savedVisual) !== JSON.stringify(draft));
+  // The parameters the chart being edited reads (in a filter value or its row limit), shown above the chart.
+  const usedParameters = useMemo(() => {
+    if (!draft) return [];
+    const text = JSON.stringify([draft.filters, draft.limit ?? null]);
+    return report.parameters.filter((p) => text.includes(`{"param":${JSON.stringify(p.name)}}`));
+  }, [draft, report.parameters]);
+
+  // Charts save as you edit, as sheets do in Tableau and visuals in Power BI. Quick edits to the
+  // same chart form one undo step; a chart with nothing on its shelves is not saved yet.
+  useEffect(() => {
+    if (!draft || !hasFields(draft)) return;
+    const visual: Visual = { ...draft, title: draft.title.trim() || autoTitle(draft) };
+    const saved = report.visuals.find((v) => v.id === visual.id);
+    if (saved && JSON.stringify(saved) === JSON.stringify(visual)) return;
+    // Saved at once (not after a pause), so switching charts straight after an edit keeps it.
+    changeReport(
+      saved ? `Edit chart "${visual.title}"` : `Add chart "${visual.title}"`,
+      (current) => ({
+        ...current,
+        visuals: current.visuals.some((v) => v.id === visual.id)
+          ? current.visuals.map((v) => (v.id === visual.id ? visual : v))
+          : [...current.visuals, visual],
+      }),
+      `chart:${visual.id}`,
+    );
+    // Runs when the chart changes; the report is read as it is at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft]);
 
   useEffect(() => {
     saveLayout(layout);
@@ -304,17 +333,11 @@ export default function App() {
     }
   }
 
-  function saveVisual() {
-    if (!draft) return;
-    const visual: Visual = { ...draft, title: draft.title.trim() || autoTitle(draft) };
-    changeReport("Save chart", (current) => ({
-      ...current,
-      visuals: current.visuals.some((v) => v.id === visual.id)
-        ? current.visuals.map((v) => (v.id === visual.id ? visual : v))
-        : [...current.visuals, visual],
-    }));
-    setDraft(visual);
-    notify(`Saved chart "${visual.title}" to the report.`, "success");
+  /** A copy of a chart, opened for editing. */
+  function duplicateVisual(visual: Visual) {
+    const copy: Visual = { ...visual, id: newVisualId(report), title: `${visual.title || autoTitle(visual)} (copy)` };
+    changeReport("Duplicate chart", (current) => ({ ...current, visuals: [...current.visuals, copy] }));
+    setDraft(copy);
   }
 
   function deleteVisual(id: string) {
@@ -486,6 +509,14 @@ export default function App() {
     setHist(next);
     setReportDirty(true);
     notify(`${direction === "undo" ? "Undid" : "Redid"}: ${label}`);
+    // The chart being edited follows the report, or the autosave would put the change straight back.
+    if (draft) {
+      const restored = next.present.visuals.find((v) => v.id === draft.id);
+      if (restored) setDraft(restored);
+      else if (before.visuals.some((v) => v.id === draft.id)) {
+        setDraft(next.present.visuals[0] ?? (activeDataset ? blankVisual(activeDataset, newVisualId(next.present)) : null));
+      }
+    }
     if (dashboardId !== null && !next.present.dashboards?.some((d) => d.id === dashboardId)) {
       setDashboardId(null);
     }
@@ -684,11 +715,11 @@ export default function App() {
     });
   }
 
-  async function exportReport() {
+  async function exportReport(format: string) {
     const dir = await pickFolder();
     if (!dir) return;
     await run("Exporting", async () => {
-      const summary = await api.exportReport(report, exportFormat, dir, requestValues(report.parameters, paramValues));
+      const summary = await api.exportReport(report, format, dir, requestValues(report.parameters, paramValues));
       const warnings = summary.warnings.length ? ` Skipped: ${summary.warnings.join("; ")}` : "";
       notify(`Wrote ${summary.files.length} file(s) to ${dir}.${warnings}`, summary.warnings.length ? "info" : "success");
     });
@@ -708,7 +739,7 @@ export default function App() {
   const tabItems: TabItem[] = [
     {
       key: "all",
-      label: `All charts (${report.visuals.length})`,
+      label: "Overview",
       kind: "overview",
       active: view === "report" && dashboardId === null,
       select: () => {
@@ -779,7 +810,7 @@ export default function App() {
           }}
           className="w-44 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm hover:border-border focus-visible:border-accent focus-visible:outline-none"
         />
-        {reportDirty && <span className="text-xs text-muted">unsaved</span>}
+        {reportDirty && <span className="text-xs text-muted">Unsaved changes</span>}
         {busy && (
           <span role="status" className="flex items-center gap-2 text-xs text-muted">
             <span className="spinner" aria-hidden="true" />
@@ -787,7 +818,8 @@ export default function App() {
             {engineStarting && " Loading the data engine (about 34 MB on the first visit only)"}
           </span>
         )}
-        {report.parameters.length > 0 && (
+        {/* In the chart builder the chart's own parameters sit above it; elsewhere they are here. */}
+        {report.parameters.length > 0 && view !== "builder" && (
           <ParametersMenu
             parameters={report.parameters}
             values={paramValues}
@@ -824,75 +856,61 @@ export default function App() {
               { label: "Save as", onSelect: () => saveReport(true) },
             ]}
           />
-          <button type="button" className={button} onClick={() => saveReport(false)} disabled={busy !== null}>
-            Save
-          </button>
           <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
           <button
             type="button"
-            className={button}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-text disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => stepHistory("undo")}
             disabled={!canUndo(hist)}
+            aria-label="Undo"
             title={`Undo${undoLabel(hist) ? `: ${undoLabel(hist)}` : ""} (Ctrl+Z)`}
             aria-keyshortcuts="Control+Z"
           >
-            Undo
+            <Icon name="undo" size={17} />
           </button>
           <button
             type="button"
-            className={button}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-text disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => stepHistory("redo")}
             disabled={!canRedo(hist)}
+            aria-label="Redo"
             title={`Redo${redoLabel(hist) ? `: ${redoLabel(hist)}` : ""} (Ctrl+Shift+Z or Ctrl+Y)`}
             aria-keyshortcuts="Control+Shift+Z Control+Y"
           >
-            Redo
+            <Icon name="redo" size={17} />
           </button>
-          <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
           <button
             type="button"
-            className={button}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-text disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => setHelpOpen(true)}
             aria-label="Help and keyboard shortcuts"
             title="Help and keyboard shortcuts (?)"
             aria-keyshortcuts="Shift+/"
           >
-            Help
+            <Icon name="help" size={17} />
           </button>
           <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
-          {/* One group, so the format and its button never wrap onto separate lines. */}
-          <div className="flex items-center gap-2" role="group" aria-label="Export">
-            <label className="whitespace-nowrap text-sm text-muted" htmlFor="export-format">
-              Export as
-            </label>
-            <select
-              id="export-format"
-              value={exportFormat}
-              onChange={(e) => setExportFormat(e.target.value)}
-              className="rounded-md border border-border bg-surface px-2 py-1.5 text-sm"
-            >
-              {EXPORT_FORMATS.map((f) => (
-                <option key={f.value} value={f.value}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className={primary}
-              onClick={exportReport}
-              disabled={busy !== null || report.visuals.length === 0 || paramsBlocked}
-              title={
-                paramsBlocked
-                  ? "Fix the parameter values to export"
-                  : report.visuals.length === 0
-                    ? "Build a chart first, then export"
-                    : undefined
-              }
-            >
-              Export...
-            </button>
-          </div>
+          <MenuButton
+            menuLabel="Export as"
+            align="right"
+            className={`${button} inline-flex items-center gap-1.5`}
+            disabled={busy !== null || report.visuals.length === 0 || paramsBlocked}
+            title={
+              paramsBlocked
+                ? "Fix the parameter values to export"
+                : report.visuals.length === 0
+                  ? "Build a chart first, then export"
+                  : "Export the report"
+            }
+            items={EXPORT_FORMATS.map((f) => ({ label: f.label, onSelect: () => void exportReport(f.value) }))}
+          >
+            <Icon name="download" size={15} />
+            Export
+            <Icon name="chevronDown" size={13} className="text-muted" />
+          </MenuButton>
+          <button type="button" className={primary} onClick={() => saveReport(false)} disabled={busy !== null}>
+            Save
+          </button>
         </div>
       </header>
 
@@ -1007,19 +1025,13 @@ export default function App() {
                         type="button"
                         onClick={toggleInspector}
                         aria-label="Close chart settings"
-                        className="rounded px-1.5 text-lg leading-none text-muted hover:bg-surface-2 hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+                        title="Close"
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
                       >
-                        ×
+                        <Icon name="x" size={15} />
                       </button>
                     </div>
-                    <FiltersCard
-                      visual={draft}
-                      columns={columns}
-                      parameters={report.parameters}
-                      onChange={(patch) => updateDraft((v) => ({ ...v, ...patch }))}
-                      onFieldDrop={addField}
-                    />
-                    <section aria-label="Marks" className="flex flex-col gap-2 border-t border-border pt-4">
+                    <section aria-label="Marks" className="flex flex-col gap-2">
                       <MarksCard
                         visual={draft}
                         slots={slots}
@@ -1034,40 +1046,30 @@ export default function App() {
                   </aside>
 
                   <div className="order-1 flex min-w-0 shrink-0 flex-col gap-3 p-4 min-[1000px]:order-2 min-[1000px]:min-h-0 min-[1000px]:flex-1 min-[1000px]:overflow-y-auto">
-                    <AxisShelves visual={draft} slots={slots} columns={columns} onSlot={setSlot} onSlotMove={moveSlot} onFieldDrop={addField} />
+                    <AxisShelves
+                      visual={draft}
+                      slots={slots}
+                      columns={columns}
+                      parameters={report.parameters}
+                      onSlot={setSlot}
+                      onSlotMove={moveSlot}
+                      onFieldDrop={addField}
+                      onChange={(patch) => updateDraft((v) => ({ ...v, ...patch }))}
+                      onNewParameter={(param) => saveParameter(param, null)}
+                    />
                     <ShelvesHint visual={draft} slots={slots} />
-
-                    <div className="flex flex-wrap items-end gap-2">
-                      <div className="min-w-0 flex-1">
-                        <label htmlFor="visual-title" className="text-xs font-medium text-muted">
-                          Chart title
-                        </label>
-                        <input
-                          id="visual-title"
-                          value={draft.title}
-                          placeholder={autoTitle(draft)}
-                          onChange={(e) => updateDraft((v) => ({ ...v, title: e.target.value }))}
-                          className="mt-1 w-full rounded-md border border-border bg-surface px-2 py-1.5 text-sm"
+                    {usedParameters.length > 0 && (
+                      <div className="flex items-center gap-2 rounded-md border border-border bg-surface pl-3 [&>section]:flex-1 [&>section]:border-0 [&>section]:bg-transparent [&>section]:px-0">
+                        <Icon name="at" size={15} className="text-muted" />
+                        <ParameterValuesBar
+                          parameters={usedParameters}
+                          values={paramValues}
+                          issues={paramIssues}
+                          onChange={(name, text) => setParamValues((current) => ({ ...current, [name]: text }))}
+                          onReset={() => setParamValues({})}
                         />
                       </div>
-                      <button type="button" className={primary} onClick={saveVisual} disabled={!hasFields(draft)}>
-                        {savedVisual ? (draftChanged ? "Update chart" : "Saved") : "Add to report"}
-                      </button>
-                      {savedVisual && (
-                        <button
-                          type="button"
-                          className={button}
-                          onClick={() => deleteVisual(draft.id)}
-                          title={
-                            dashboardsWithVisual(report, draft.id).length > 0
-                              ? `Also removes it from ${dashboardsWithVisual(report, draft.id).map((d) => d.title || d.id).join(", ")}`
-                              : undefined
-                          }
-                        >
-                          Delete chart
-                        </button>
-                      )}
-                    </div>
+                    )}
 
                     <section
                       aria-label="Chart"
@@ -1100,14 +1102,50 @@ export default function App() {
                           Drop to add the field to the chart. It goes to the first shelf that suits it.
                         </p>
                       )}
-                      <div className="flex items-center gap-2 text-sm text-muted">
-                        <h2 className="text-base font-semibold text-text">{draft.title || autoTitle(draft)}</h2>
-                        {render.result && !isTableSpec(render.result.spec) && (
-                          <ShowTableToggle
-                            className="ml-auto"
-                            pressed={builderTable}
-                            onToggle={() => setBuilderTable((on) => !on)}
+                      <div className="flex items-start gap-2 text-sm text-muted">
+                        <div className="min-w-0 flex-1">
+                          <h2 className="sr-only">{draft.title || autoTitle(draft)}</h2>
+                          <input
+                            id="visual-title"
+                            aria-label="Chart title"
+                            title="Click to rename the chart"
+                            value={draft.title}
+                            placeholder={autoTitle(draft)}
+                            onChange={(e) => updateDraft((v) => ({ ...v, title: e.target.value }))}
+                            className="w-full truncate rounded-md border border-transparent bg-transparent px-1 py-0.5 text-base font-semibold text-text placeholder:text-text hover:border-border focus:border-accent focus:outline-none"
                           />
+                          {render.result && (
+                            <p className="px-1 text-2xs text-muted">
+                              {render.result.row_count.toLocaleString()} {render.result.row_count === 1 ? "row" : "rows"} · {draft.dataset}
+                            </p>
+                          )}
+                        </div>
+                        {render.result && !isTableSpec(render.result.spec) && (
+                          <ShowTableToggle pressed={builderTable} onToggle={() => setBuilderTable((on) => !on)} />
+                        )}
+                        {savedVisual && (
+                          <MenuButton
+                            menuLabel="Chart actions"
+                            ariaLabel="Chart actions"
+                            title="More"
+                            align="right"
+                            className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+                            items={[
+                              { label: "Duplicate chart", onSelect: () => duplicateVisual(draft) },
+                              {
+                                label: "Delete chart",
+                                danger: true,
+                                separator: true,
+                                title:
+                                  dashboardsWithVisual(report, draft.id).length > 0
+                                    ? `Also removes it from ${dashboardsWithVisual(report, draft.id).map((d) => d.title || d.id).join(", ")}`
+                                    : undefined,
+                                onSelect: () => deleteVisual(draft.id),
+                              },
+                            ]}
+                          >
+                            <Icon name="more" size={18} />
+                          </MenuButton>
                         )}
                         {render.loading && (
                           <>
@@ -1125,18 +1163,40 @@ export default function App() {
                       </div>
                       {render.error && render.error.kind !== "cancelled" && (
                         <div role="alert" className="rounded-md bg-danger-bg px-3 py-2 text-sm text-danger">
-                          <p className="font-medium">Query error ({render.error.kind})</p>
+                          <p className="font-medium">This chart couldn't be drawn.</p>
                           <p className="break-words font-mono text-xs">{render.error.message}</p>
                         </div>
                       )}
                       {render.error?.kind === "cancelled" && <p className="text-sm text-muted">The query was cancelled.</p>}
-                      {!render.result && !render.error && !render.loading && (
+                      {!render.result && !render.error && !render.loading && !hasFields(draft) && (
+                        <StartChart
+                          columns={columns}
+                          chart={draft.chart}
+                          onPick={(x, y) => updateDraft((v) => applySlots(v, { ...slotsFromVisual(v), x, y }))}
+                        />
+                      )}
+                      {!render.result && !render.error && !render.loading && hasFields(draft) && (
                         <p role="status" className="text-sm text-muted">
                           {render.hint ?? "Drop fields on the shelves to draw the chart."}
                         </p>
                       )}
                       {render.result && (
                         <>
+                          <CrowdedNote
+                            visual={draft}
+                            rows={render.result.row_count}
+                            onLimit={() =>
+                              updateDraft((v) => ({
+                                ...v,
+                                limit: 20,
+                                sort: v.sort ?? (v.encodings.y ? { by: v.encodings.y, direction: "desc" } : null),
+                              }))
+                            }
+                            onFilter={() => {
+                              const field = slots.x?.field;
+                              if (field) updateDraft((v) => ({ ...v, filters: [...v.filters, { field, op: "in", values: [] }] }));
+                            }}
+                          />
                           <ChartView spec={render.result.spec} label={render.result.title} showTable={builderTable} />
                           {render.result.notes.map((note) => (
                             <p key={note} className="text-xs text-muted">

@@ -24,12 +24,22 @@ async function choose(page: Page, button: string, files: string[], exact = true)
 /** The text of the first chart on the page (SVG text, as drawn). */
 const firstChart = (page: Page) => page.locator(".vega-embed svg").first();
 
-/** Picks a format in the Export menu, exports, and returns the downloaded file. */
+/** The Export menu's item for each format. */
+const EXPORT_LABELS: Record<string, string> = {
+  html: "HTML page",
+  xlsx: "Excel workbook",
+  csv: "CSV per chart",
+  pbit: "Power BI template (.pbit)",
+  twb: "Tableau workbook (.twb)",
+  pbix: "Power BI file (.pbix, data snapshot)",
+};
+
+/** Picks a format in the Export menu and returns the downloaded file. */
 async function exportAs(page: Page, format: string) {
-  await page.locator("#export-format").selectOption(format);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByRole("button", { name: "Export..." }).click(),
+    page.getByRole("menuitem", { name: EXPORT_LABELS[format], exact: true }).click(),
   ]);
   return { name: download.suggestedFilename(), bytes: readFileSync(await download.path()) };
 }
@@ -43,7 +53,9 @@ test("the sample report opens and draws its charts", async ({ page }) => {
   await page.getByRole("button", { name: "Try the sample report" }).click();
   await expect(page).toHaveTitle(/Sample sales - Davilize/);
   await expect(firstChart(page)).toContainText("West");
-  await expect(page.getByRole("tab", { name: /All charts \(4\)/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
+  // The overview and the four charts.
+  await expect(page.getByRole("tablist", { name: "Charts and dashboards" }).getByRole("tab")).toHaveCount(5);
   // Each chart is a tab along the bottom, and the active one is the chart being edited.
   await expect(page.getByRole("tab", { name: "Revenue by region" })).toHaveAttribute("aria-selected", "true");
 });
@@ -67,7 +79,7 @@ test("charts and dashboards are tabs along the bottom", async ({ page }) => {
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Charts" })).toHaveCount(0);
 
-  await page.getByRole("tab", { name: /All charts/ }).click();
+  await page.getByRole("tab", { name: "Overview" }).click();
   await expect(firstChart(page)).toBeVisible();
   await page.getByRole("button", { name: "New chart" }).click();
   await expect(page.getByRole("tab", { name: "New chart" })).toHaveAttribute("aria-selected", "true");
@@ -87,6 +99,8 @@ test.describe("building a chart by dragging fields", () => {
     await field(page, "region").dragTo(shelf(page, "Columns"));
     await field(page, "revenue").dragTo(shelf(page, "Rows"));
     await expect(shelf(page, "Columns")).toContainText("region");
+    await expect(shelf(page, "Rows")).toContainText("Sum of revenue");
+    await page.getByRole("button", { name: "Edit revenue on Rows" }).click();
     await expect(page.getByLabel("Aggregation for revenue on Rows")).toHaveValue("sum");
     await expect(firstChart(page)).toContainText("West");
   });
@@ -94,6 +108,8 @@ test.describe("building a chart by dragging fields", () => {
   test("a text field on a measure shelf is counted, not summed", async ({ page }) => {
     await field(page, "region").dragTo(shelf(page, "Columns"));
     await field(page, "customer").dragTo(shelf(page, "Rows"));
+    await expect(shelf(page, "Rows")).toContainText("Count of customer (distinct)");
+    await page.getByRole("button", { name: "Edit customer on Rows" }).click();
     const aggregate = page.getByLabel("Aggregation for customer on Rows");
     await expect(aggregate).toHaveValue("count_distinct");
     await expect(aggregate.locator("option", { hasText: "Sum" })).toHaveCount(0);
@@ -113,6 +129,7 @@ test.describe("building a chart by dragging fields", () => {
 
   test("switching a text field to a measure counts it instead of summing", async ({ page }) => {
     await field(page, "region").dragTo(shelf(page, "Columns"));
+    await page.getByRole("button", { name: "Edit region on Columns" }).click();
     await page.getByLabel("Field kind for region on Columns").selectOption("measure");
     const aggregate = page.getByLabel("Aggregation for region on Columns");
     await expect(aggregate).toHaveValue("count_distinct");
@@ -133,6 +150,62 @@ test.describe("building a chart by dragging fields", () => {
     await expect(shelf(page, "Rows")).toContainText("region");
     await expect(shelf(page, "Columns")).toContainText("units");
   });
+
+  test("a field dropped on Filters becomes a chip that reads as a sentence", async ({ page }) => {
+    await field(page, "region").dragTo(shelf(page, "Filters"));
+    const editor = page.getByRole("dialog", { name: "Filter on region" });
+    await editor.getByLabel("Filter condition").selectOption("eq");
+    await editor.getByLabel("Value value").fill("West");
+    await editor.getByLabel("Value value").press("Enter");
+    await editor.getByRole("button", { name: "Done" }).click();
+    await expect(shelf(page, "Filters")).toContainText("region is West");
+  });
+
+  test("a parameter made from a filter value shows its control above the chart", async ({ page }) => {
+    await field(page, "region").dragTo(shelf(page, "Columns"));
+    await field(page, "revenue").dragTo(shelf(page, "Rows"));
+    await field(page, "region").dragTo(shelf(page, "Filters"));
+    const editor = page.getByRole("dialog", { name: "Filter on region" });
+    await editor.getByLabel("Filter condition").selectOption("eq");
+    await editor.getByLabel("Value", { exact: true }).selectOption("new");
+    const form = editor.getByRole("form", { name: "New parameter" });
+    await form.getByLabel("Name", { exact: true }).fill("pick_region");
+    await form.getByLabel("Default", { exact: true }).fill("West");
+    await form.getByRole("button", { name: "Save parameter" }).click();
+    await editor.getByRole("button", { name: "Done" }).click();
+    await expect(shelf(page, "Filters")).toContainText("region is @pick_region");
+    await expect(page.locator("#param-value-pick_region")).toBeVisible();
+    await expect(firstChart(page)).toContainText("West");
+  });
+
+  test("an edited chart is kept when you switch to another chart and back", async ({ page }) => {
+    await field(page, "region").dragTo(shelf(page, "Columns"));
+    await field(page, "revenue").dragTo(shelf(page, "Rows"));
+    const tabs = page.getByRole("tablist", { name: "Charts and dashboards" }).getByRole("tab");
+    // Saved without a button: the chart has its own tab beside the overview.
+    await expect(tabs).toHaveCount(2);
+    await page.getByRole("button", { name: "New chart" }).click();
+    await expect(shelf(page, "Columns")).not.toContainText("region");
+    await tabs.nth(1).click();
+    await expect(shelf(page, "Columns")).toContainText("region");
+    await expect(shelf(page, "Rows")).toContainText("Sum of revenue");
+  });
+});
+
+test("a chart with too many bars suggests showing the top 20", async ({ page }, testInfo) => {
+  const rows = ["name,amount"];
+  for (let i = 1; i <= 80; i++) rows.push(`person${i},${i}`);
+  const file = testInfo.outputPath("many.csv");
+  writeFileSync(file, rows.join("\n") + "\n");
+  await choose(page, "Open data files", [file]);
+  await expect(page.getByLabel("Add name to a shelf")).toBeVisible();
+  await page.getByLabel("Add name to a shelf").selectOption("x");
+  await page.getByLabel("Add amount to a shelf").selectOption("y");
+  const note = page.getByRole("note");
+  await expect(note).toContainText("name has 80 values");
+  await note.getByRole("button", { name: "Show top 20" }).click();
+  await expect(page.getByRole("note")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Chart" })).toContainText("20 rows");
 });
 
 test("text columns that are really numbers or dates are read as such", async ({ page }, testInfo) => {
@@ -178,7 +251,8 @@ test("calculated fields from a report are listed", async ({ page }) => {
 test("a calculated field that reads files is refused", async ({ page }) => {
   await page.getByRole("button", { name: "Try the sample report" }).click();
   await expect(page).toHaveTitle(/Sample sales - Davilize/);
-  await page.getByRole("button", { name: "Add calculated field" }).click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Calculated field" }).click();
   await page.locator("#calc-new-name").fill("evil");
   await page.locator("#calc-new-expression").fill("read_csv('/etc/passwd')");
   await expect(page.getByRole("alert").filter({ hasText: "not allowed" })).toBeVisible();
@@ -187,7 +261,8 @@ test("a calculated field that reads files is refused", async ({ page }) => {
 test("a calculated field with a mistyped column suggests the right one", async ({ page }) => {
   await page.getByRole("button", { name: "Try the sample report" }).click();
   await expect(page).toHaveTitle(/Sample sales - Davilize/);
-  await page.getByRole("button", { name: "Add calculated field" }).click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Calculated field" }).click();
   await page.locator("#calc-new-name").fill("typo");
   await page.locator("#calc-new-expression").fill("revenue / unitz");
   const alert = page.getByRole("alert").filter({ hasText: "unknown field" });
@@ -248,7 +323,7 @@ test.describe("export", () => {
 
 test("a Power BI template imports into a report", async ({ page }) => {
   await choose(page, "Open data files", [example("sample.csv"), example("regions.csv")], false);
-  await expect(page.getByText("regions").first()).toBeVisible();
+  await expect(page.locator("#dataset-picker")).toContainText("regions");
   await choose(page, "Import Tableau / Power BI...", [example("sample_joined.pbit")]);
   await expect(page.getByText(/Imported to/)).toBeVisible();
   await expect(firstChart(page)).toBeVisible();

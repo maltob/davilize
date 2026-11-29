@@ -1,10 +1,12 @@
-import { useEffect, useState, type DragEvent, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type DragEvent, type SetStateAction } from "react";
 import type { ChartType, ColumnView, Parameter, Visual } from "../types";
 import {
   AGGREGATES,
   CHART_TYPES,
   aggregatesFor,
   defaultAgg,
+  describeFilter,
+  pillLabel,
   emptyChartHint,
   SLOTS,
   limitDraft,
@@ -18,8 +20,9 @@ import {
   type Slots,
 } from "../model";
 import { FIELD_MIME, type FieldTarget } from "./DataPanel";
-import { FilterEditor } from "./FilterEditor";
-import { ChartIcon } from "./icons";
+import { FilterRow } from "./FilterEditor";
+import { PopoverButton } from "./Menu";
+import { ChartIcon, Icon } from "./icons";
 
 
 /** Controls are at least 24px tall and text is at least 12px. */
@@ -128,11 +131,25 @@ function SlotShelves({ keys, visual, slots, columns, onSlot, onSlotMove, onField
   );
 }
 
-/** Columns and Rows as two full-width strips above the chart, the way Tableau lays them out. */
-export function AxisShelves(props: ShelfProps) {
+/** Columns, Rows and Filters as full-width strips above the chart, the way Tableau lays them out. */
+export function AxisShelves(
+  props: ShelfProps & {
+    parameters: Parameter[];
+    onChange: (patch: Partial<Visual>) => void;
+    onNewParameter: (param: Parameter) => void;
+  },
+) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1">
       <SlotShelves keys={["x", "y"]} {...props} />
+      <FiltersShelf
+        visual={props.visual}
+        columns={props.columns}
+        parameters={props.parameters}
+        onChange={props.onChange}
+        onDrop={(column) => props.onFieldDrop(column, "filter")}
+        onNewParameter={props.onNewParameter}
+      />
     </div>
   );
 }
@@ -148,31 +165,6 @@ export function ShelvesHint({ visual, slots }: { visual: Visual; slots: Slots })
   );
 }
 
-/** Row filters, for the cards column. */
-export function FiltersCard({
-  visual,
-  columns,
-  parameters,
-  onChange,
-  onFieldDrop,
-}: {
-  visual: Visual;
-  columns: ColumnView[];
-  parameters: Parameter[];
-  onChange: (patch: Partial<Visual>) => void;
-  onFieldDrop: (column: ColumnView, target: FieldTarget) => void;
-}) {
-  return (
-    <FiltersShelf
-      visual={visual}
-      columns={columns}
-      parameters={parameters}
-      onChange={onChange}
-      onDrop={(column) => onFieldDrop(column, "filter")}
-    />
-  );
-}
-
 /** Chart type, Color, Size, sort and row limit: everything that shapes the marks, for the cards column. */
 export function MarksCard({
   visual,
@@ -184,23 +176,30 @@ export function MarksCard({
   onFieldDrop,
   onChange,
 }: ShelfProps & { parameters: Parameter[]; onChange: (patch: Partial<Visual>) => void }) {
+  // The hint says what the chart type needs; it is only worth showing while the chart is incomplete.
+  const incomplete = emptyChartHint(visual.chart, slots) !== null;
+  // Only the marks this chart type can use: no Size outside Scatter, no Color on a table.
+  const markKeys: Slot[] = visual.chart === "scatter" ? ["color", "size"] : visual.chart === "table" ? [] : ["color"];
+  const sorted = visual.sort !== null && visual.sort !== undefined;
+  const limited = visual.limit !== null && visual.limit !== undefined;
   return (
-    <div className="flex flex-col gap-3">
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-xs font-medium text-muted">Chart type</legend>
+    <div className="flex flex-col gap-4">
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1.5 text-xs font-medium text-muted">Chart type</legend>
         <div
           role="radiogroup"
           aria-label="Chart type"
-          aria-describedby="chart-type-hint"
-          className="grid grid-cols-3 gap-1"
+          aria-describedby={incomplete ? "chart-type-hint" : undefined}
+          className="grid grid-cols-5 gap-1"
         >
           {CHART_TYPES.map((chart) => {
             const checked = visual.chart === chart.value;
             return (
               <label
                 key={chart.value}
-                className={`flex min-h-7 cursor-pointer flex-col items-center justify-center rounded-md border px-1 py-0.5 text-center text-xs font-medium focus-within:outline-2 focus-within:outline-accent ${
-                  checked ? "border-accent bg-accent/15" : "border-border bg-surface hover:bg-surface-2"
+                title={CHART_HINTS[chart.value as ChartType]}
+                className={`flex min-h-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md border text-center text-2xs font-medium focus-within:outline-2 focus-within:outline-accent ${
+                  checked ? "border-accent bg-accent/10 text-accent" : "border-transparent text-muted hover:bg-surface-2 hover:text-text"
                 }`}
               >
                 <input
@@ -217,14 +216,18 @@ export function MarksCard({
             );
           })}
         </div>
-        <p id="chart-type-hint" className="text-xs text-muted">
-          {CHART_HINTS[visual.chart]}
-        </p>
+        {incomplete && (
+          <p id="chart-type-hint" className="text-xs text-muted">
+            {CHART_HINTS[visual.chart]}
+          </p>
+        )}
       </fieldset>
 
-      <div className="flex flex-col gap-1.5">
+      {markKeys.length > 0 && (
+      <div className="flex flex-col gap-1">
+        <h3 className="text-xs font-medium text-muted">Marks</h3>
         <SlotShelves
-          keys={["color", "size"]}
+          keys={markKeys}
           visual={visual}
           slots={slots}
           columns={columns}
@@ -233,8 +236,15 @@ export function MarksCard({
           onFieldDrop={onFieldDrop}
         />
       </div>
+      )}
 
-      <div className="grid grid-cols-2 gap-2">
+      <details open={sorted || limited} className="group border-t border-border pt-3">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted hover:text-text [&::-webkit-details-marker]:hidden">
+          <Icon name="chevronDown" size={13} className="-rotate-90 transition-transform group-open:rotate-0" />
+          Sort and limit
+          {(sorted || limited) && <span className="font-normal">(set)</span>}
+        </summary>
+      <div className="mt-2 grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-1 text-xs font-medium text-muted">
           Sort by
           <select
@@ -269,6 +279,7 @@ export function MarksCard({
         </label>
         <LimitField limit={visual.limit} parameters={parameters} onChange={(limit) => onChange({ limit })} />
       </div>
+      </details>
     </div>
   );
 }
@@ -310,16 +321,16 @@ function ShelfSlot({
       aria-label={`${label} shelf`}
       aria-describedby={described}
       {...dropProps(check, onDrop, setDrag)}
-      className={`flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border-2 border-dashed px-2 py-1.5 ${dropClass(drag)}`}
+      className={`flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-dashed px-2 py-1 ${dropClass(drag)}`}
     >
-      <h3 className="w-16 shrink-0 text-sm font-medium text-text">{label}</h3>
-      <span id={hintId} className="text-xs text-muted">
+      <h3 className="w-14 shrink-0 text-xs font-medium text-muted">{label}</h3>
+      <span id={hintId} className="sr-only">
         {hint}
       </span>
       {pill && <PillView label={label} pill={pill} column={column} slotKey={slotKey} onChange={onChange} />}
       {showBody && (
         <p id={bodyId} className={`text-xs ${drag && !drag.valid ? "font-medium text-danger" : "text-muted"}`}>
-          {drag ? drag.message : "Drop a field here"}
+          {drag ? drag.message : "Drag a field here"}
         </p>
       )}
     </section>
@@ -343,8 +354,9 @@ function PillView({
   // Only aggregates that work for the field type (no Sum of text). A saved report may already use another one; keep it listed.
   const allowedAggs = aggregatesFor(column?.family);
   if (!allowedAggs.includes(pill.agg)) allowedAggs.push(pill.agg);
+  const tone = pill.kind === "measure" ? "bg-measure-bg text-measure" : "bg-dim-bg text-dim";
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-surface-2 px-2 py-0.5">
+    <div className={`inline-flex min-w-0 max-w-full items-center rounded-md ${tone}`}>
       <span
         draggable
         aria-hidden="true"
@@ -355,54 +367,69 @@ function PillView({
           event.dataTransfer.setData(SLOT_MIME, slotKey);
           event.dataTransfer.effectAllowed = "copyMove";
         }}
-        className="shrink-0 cursor-grab select-none px-0.5 text-muted"
+        className="flex shrink-0 cursor-grab select-none items-center self-stretch pl-1 opacity-60"
       >
-        ⠿
+        <Icon name="grip" size={14} />
       </span>
-      <span className="min-w-0 truncate text-sm font-medium" title={pill.field}>
-        {pill.field}
-      </span>
-      <label className="sr-only" htmlFor={`${id}-kind`}>
-        Field kind for {pill.field} on {label}
-      </label>
-      <select
-        id={`${id}-kind`}
-        className={`${control} text-xs`}
-        value={pill.kind}
-        onChange={(event) => {
-          const kind = event.target.value as Pill["kind"];
-          onChange({ field: pill.field, kind, agg: kind === "measure" ? (column ? defaultAgg(column) : "sum") : pill.agg });
-        }}
+      <PopoverButton
+        dialogLabel={`${pill.field} on ${label}`}
+        ariaLabel={`Edit ${pill.field} on ${label}`}
+        title={`${pillLabel(pill)}: click to change`}
+        className="inline-flex min-h-7 min-w-0 items-center gap-1 px-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-accent"
+        trigger={
+          <>
+            <span className="truncate">{pillLabel(pill)}</span>
+            <Icon name="chevronDown" size={12} className="opacity-60" />
+          </>
+        }
       >
-        <option value="dimension">Dimension</option>
-        <option value="measure">Measure</option>
-      </select>
-      {pill.kind === "measure" && (
-        <>
-          <label className="sr-only" htmlFor={`${id}-agg`}>
-            Aggregation for {pill.field} on {label}
-          </label>
-          <select
-            id={`${id}-agg`}
-            className={`${control} text-xs`}
-            value={pill.agg}
-            onChange={(event) => onChange({ ...pill, agg: event.target.value as PillAgg })}
-          >
-            {AGGREGATES.filter((agg) => allowedAggs.includes(agg.value)).map((agg) => (
-              <option key={agg.value} value={agg.value}>
-                {agg.label}
-              </option>
-            ))}
-          </select>
-        </>
-      )}
+        {() => (
+          <div className="flex flex-col gap-3">
+            <label className="flex flex-col gap-1 text-xs font-medium text-muted">
+              Use as
+              <select
+                id={`${id}-kind`}
+                aria-label={`Field kind for ${pill.field} on ${label}`}
+                className={control}
+                value={pill.kind}
+                onChange={(event) => {
+                  const kind = event.target.value as Pill["kind"];
+                  onChange({ field: pill.field, kind, agg: kind === "measure" ? (column ? defaultAgg(column) : "sum") : pill.agg });
+                }}
+              >
+                <option value="dimension">Dimension (group by it)</option>
+                <option value="measure">Measure (total it)</option>
+              </select>
+            </label>
+            {pill.kind === "measure" && (
+              <label className="flex flex-col gap-1 text-xs font-medium text-muted">
+                Aggregate
+                <select
+                  id={`${id}-agg`}
+                  aria-label={`Aggregation for ${pill.field} on ${label}`}
+                  className={control}
+                  value={pill.agg}
+                  onChange={(event) => onChange({ ...pill, agg: event.target.value as PillAgg })}
+                >
+                  {AGGREGATES.filter((agg) => allowedAggs.includes(agg.value)).map((agg) => (
+                    <option key={agg.value} value={agg.value}>
+                      {agg.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        )}
+      </PopoverButton>
       <button
         type="button"
         onClick={() => onChange(null)}
         aria-label={`Remove ${pill.field} from ${label}`}
-        className="ml-auto min-h-6 rounded px-2 py-0.5 text-sm text-muted hover:bg-surface hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+        title="Remove"
+        className="flex h-7 w-6 shrink-0 items-center justify-center rounded-r-md opacity-60 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-accent"
       >
-        Remove
+        <Icon name="x" size={13} />
       </button>
     </div>
   );
@@ -414,33 +441,87 @@ function FiltersShelf({
   parameters,
   onChange,
   onDrop,
+  onNewParameter,
 }: {
   visual: Visual;
   columns: ColumnView[];
   parameters: Parameter[];
   onChange: (patch: Partial<Visual>) => void;
   onDrop: (column: ColumnView) => void;
+  onNewParameter: (param: Parameter) => void;
 }) {
   const [drag, setDrag] = useState<DropCheck | null>(null);
-  const valid: DropCheck = { valid: true, message: "Drop to add a row filter on this field." };
+  const valid: DropCheck = { valid: true, message: "Drop to filter on this field." };
+  const filters = visual.filters;
+  // A filter that was just added (by a drop or by the button) opens its editor straight away.
+  const [opened, setOpened] = useState<number | null>(null);
+  const count = useRef(filters.length);
+  useEffect(() => {
+    if (filters.length > count.current) setOpened(filters.length - 1);
+    count.current = filters.length;
+  }, [filters.length]);
+  const write = (next: Visual["filters"]) => onChange({ filters: next });
+  const first = columns[0];
   return (
     <section
       aria-label="Filters shelf"
       aria-describedby="filters-shelf-hint"
       {...dropProps(valid, onDrop, setDrag)}
-      className={`flex flex-col gap-2 rounded-md border-2 border-dashed p-2 ${dropClass(drag)}`}
+      className={`flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-dashed px-2 py-1 ${dropClass(drag)}`}
     >
-      <p id="filters-shelf-hint" className={drag ? "text-xs text-muted" : "sr-only"}>
-        {drag ? drag.message : "Filters keep rows that match. Totals filter measures after grouping."}
+      <h3 className="w-14 shrink-0 text-xs font-medium text-muted">Filters</h3>
+      <p id="filters-shelf-hint" className="sr-only">
+        Filters keep rows that match. After totals filters apply to measure totals.
       </p>
-      <FilterEditor
-        title="Filters"
-        filters={visual.filters}
-        columns={columns}
-        parameters={parameters}
-        visual={visual}
-        onChange={(filters) => onChange({ filters })}
-      />
+      {filters.map((filter, index) => (
+        <PopoverButton
+          key={`${index}-${opened === index}`}
+          initialOpen={opened === index}
+          dialogLabel={`Filter on ${filter.field}`}
+          ariaLabel={`Edit filter: ${describeFilter(filter)}`}
+          className="inline-flex min-h-7 max-w-72 items-center gap-1 rounded-md border border-border bg-surface px-2 text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+          trigger={
+            <>
+              <Icon name="filter" size={13} className="text-muted" />
+              <span className="truncate">{describeFilter(filter)}</span>
+            </>
+          }
+        >
+          {(close) => (
+            <>
+              <FilterRow
+                index={index}
+                filter={filter}
+                visual={visual}
+                columns={columns}
+                parameters={parameters}
+                onNewParameter={onNewParameter}
+                onChange={(next) => write(filters.map((f, i) => (i === index ? next : f)))}
+                onRemove={() => {
+                  close();
+                  write(filters.filter((_, i) => i !== index));
+                }}
+              />
+              <button type="button" onClick={close} className={`${control} self-end font-medium`}>
+                Done
+              </button>
+            </>
+          )}
+        </PopoverButton>
+      ))}
+      {drag ? (
+        <p className="text-xs text-muted">{drag.message}</p>
+      ) : (
+        <button
+          type="button"
+          onClick={() => first && write([...filters, { field: first.name, op: "is_not_null", values: [] }])}
+          disabled={!first}
+          className="inline-flex min-h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted hover:bg-surface hover:text-text disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <Icon name="plus" size={13} />
+          Add filter
+        </button>
+      )}
     </section>
   );
 }

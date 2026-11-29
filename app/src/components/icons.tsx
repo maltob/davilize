@@ -1,25 +1,115 @@
 import type { ReactNode } from "react";
 import type { ChartType, Family } from "../types";
 
-const BADGE: Record<Family, { text: string; label: string }> = {
-  number: { text: "#", label: "number" },
-  text: { text: "Aa", label: "text" },
-  date: { text: "Dt", label: "date" },
-  bool: { text: "T/F", label: "true or false" },
-  other: { text: "?", label: "other type" },
+/** Outline icons (24px grid, Tabler-style). Each is a list of SVG children drawn with the current colour. */
+const ICONS = {
+  plus: <path d="M12 5v14M5 12h14" />,
+  x: <path d="M18 6L6 18M6 6l12 12" />,
+  search: (
+    <>
+      <circle cx="10" cy="10" r="6" />
+      <path d="M20 20l-5.6-5.6" />
+    </>
+  ),
+  chevronDown: <path d="M6 9l6 6 6-6" />,
+  undo: <path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 010 11H11" />,
+  redo: <path d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 000 11H13" />,
+  download: <path d="M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2M7 11l5 5 5-5M12 4v12" />,
+  help: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 17v.01M12 13.5a1.5 1.5 0 011-1.4 2.6 2.6 0 10-3.2-3.8" />
+    </>
+  ),
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" />,
+  filter: <path d="M4 4h16v2.2a1 1 0 01-.3.7L14 12.5V19l-4 2v-8.5L4.3 6.9a1 1 0 01-.3-.7z" />,
+  sliders: <path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" />,
+  database: (
+    <>
+      <ellipse cx="12" cy="6" rx="8" ry="3" />
+      <path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+    </>
+  ),
+  fields: <path d="M4 6h16M4 12h16M4 18h10" />,
+  text: <path d="M4 19l4.5-12 4.5 12M5.7 15h5.6M16 9.5c.6-.6 1.4-1 2.3-1 1.6 0 2.7 1 2.7 2.6V19M21 13.5c-3.9 0-5.4.8-5.4 2.8 0 1.6 1.2 2.7 2.8 2.7 1.3 0 2.6-.8 2.6-2.4" />,
+  number: <path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16" />,
+  calendar: (
+    <>
+      <rect x="4" y="5" width="16" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M4 11h16" />
+    </>
+  ),
+  toggle: (
+    <>
+      <rect x="2" y="7" width="20" height="10" rx="5" />
+      <circle cx="16" cy="12" r="2.5" />
+    </>
+  ),
+  fx: <path d="M10 4c-2 0-3 1-3 3v13M4 10h6M14 10l6 8M20 10l-6 8" />,
+  at: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M16 12v1.5a2.5 2.5 0 005 0V12a9 9 0 10-5.5 8.3" />
+    </>
+  ),
+  grip: <path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01" />,
+  dashboard: (
+    <>
+      <rect x="4" y="4" width="7" height="9" rx="1" />
+      <rect x="13" y="4" width="7" height="5" rx="1" />
+      <rect x="4" y="15" width="7" height="5" rx="1" />
+      <rect x="13" y="11" width="7" height="9" rx="1" />
+    </>
+  ),
+  chart: <path d="M4 20h16M7 16v-5M12 16V6M17 16v-8" />,
+  warning: <path d="M12 9v4M12 17h.01M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z" />,
+} satisfies Record<string, ReactNode>;
+
+export type IconName = keyof typeof ICONS;
+
+/** An outline icon. Decorative unless the caller labels the control it sits in. */
+export function Icon({ name, size = 16, className = "" }: { name: IconName; size?: number; className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`shrink-0 ${className}`}
+    >
+      {ICONS[name]}
+    </svg>
+  );
+}
+
+const TYPE_ICON: Record<Family, { icon: IconName; label: string }> = {
+  number: { icon: "number", label: "number" },
+  text: { icon: "text", label: "text" },
+  date: { icon: "calendar", label: "date" },
+  bool: { icon: "toggle", label: "true or false" },
+  other: { icon: "help", label: "other type" },
 };
 
-/** Type badge for a field. Decorative: the field's type is also in its tooltip. */
+/**
+ * Type icon for a field, coloured by its role: teal for dimensions, blue for measures, as the
+ * shelf chips are. Decorative: the field's type is also in its tooltip.
+ */
 export function TypeBadge({ family, role }: { family: Family; role: "measure" | "dimension" }) {
-  const badge = BADGE[family];
-  const tone = role === "measure" ? "bg-accent/15 text-accent" : "bg-success/15 text-success";
+  const type = TYPE_ICON[family];
   return (
     <span
       aria-hidden="true"
-      title={`${badge.label} (${role === "measure" ? "measure" : "dimension"})`}
-      className={`inline-flex h-5 min-w-7 shrink-0 items-center justify-center rounded px-1 font-mono text-xs font-semibold ${tone}`}
+      title={`${type.label} (${role})`}
+      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded ${
+        role === "measure" ? "bg-measure-bg text-measure" : "bg-dim-bg text-dim"
+      }`}
     >
-      {badge.text}
+      <Icon name={type.icon} size={14} />
     </span>
   );
 }

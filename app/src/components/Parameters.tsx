@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   PARAM_TYPES,
   defaultText,
@@ -8,7 +8,11 @@ import {
   parameterUsers,
 } from "../model";
 import type { ParamType, Parameter, Report } from "../types";
-import { SectionToggle } from "./icons";
+import { Icon, SectionToggle } from "./icons";
+/** The small "+" beside a section title. */
+const addIcon =
+  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-text disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent";
+
 
 const control =
   "min-h-7 w-full rounded-md border border-border bg-surface px-2 py-1 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent";
@@ -25,10 +29,12 @@ export function ParametersSection({
   report,
   onSave,
   onDelete,
+  newRequest,
 }: {
   report: Report;
   onSave: (param: Parameter, original: string | null) => void;
   onDelete: (name: string) => void;
+  newRequest?: number;
 }) {
   const [editing, setEditing] = useState<{ original: string | null } | null>(null);
   const [open, setOpen] = useState(true);
@@ -39,6 +45,14 @@ export function ParametersSection({
     setOpen(true);
     setEditing({ original: null });
   };
+
+  // The data panel's "+ New" menu asks for a new one by bumping `newRequest`.
+  useEffect(() => {
+    if (newRequest) startNew();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newRequest]);
+
+  if (report.parameters.length === 0 && editing === null) return null;
 
   return (
     <section aria-labelledby="params-heading" className="flex flex-col gap-1">
@@ -51,14 +65,18 @@ export function ParametersSection({
           headingId="params-heading"
           onToggle={() => setOpen((value) => !value)}
         />
-        <button type="button" className={small} onClick={startNew} disabled={editing !== null}>
-          Add parameter
+<button
+          type="button"
+          className={addIcon}
+          onClick={startNew}
+          disabled={editing !== null}
+          aria-label="Add parameter"
+          title="Add parameter"
+        >
+          <Icon name="plus" size={15} />
         </button>
       </div>
       <div id="params-section" hidden={!open} className="space-y-1">
-        {report.parameters.length === 0 && editing === null && (
-          <p className="px-2 text-xs text-muted">Example: a region you can switch without editing the chart</p>
-        )}
         {report.parameters.length > 0 && (
           <ul className="flex flex-col gap-1" aria-label="Parameters">
             {report.parameters.map((p) => {
@@ -151,7 +169,7 @@ interface ParamForm {
   maxText: string;
 }
 
-function ParameterForm({
+export function ParameterForm({
   initial,
   takenNames,
   usedBy,
@@ -382,7 +400,7 @@ export function ParameterValuesBar({
       aria-labelledby="param-values-heading"
       className="flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-border bg-surface px-4 py-2"
     >
-      <h2 id="param-values-heading" className="w-full text-xs font-semibold uppercase tracking-wide text-muted md:w-auto md:self-center">
+      <h2 id="param-values-heading" className="w-full text-sm font-semibold text-text md:w-auto md:self-center">
         Parameter values
       </h2>
       {parameters.map((p) => (

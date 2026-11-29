@@ -14,6 +14,10 @@
   --success: #2f7d4f;
   --danger: #b42318;
   --danger-bg: #fdecea;
+  --dim: #0f6e56;
+  --dim-bg: #e1f5ee;
+  --measure: #185fa5;
+  --measure-bg: #e6f1fb;
   color-scheme: light;
 }
 
@@ -30,6 +34,10 @@
     --success: #6fcf97;
     --danger: #ff8a80;
     --danger-bg: #3a1c1a;
+    --dim: #9fe1cb;
+    --dim-bg: #0f3b30;
+    --measure: #b5d4f4;
+    --measure-bg: #13314f;
     color-scheme: dark;
   }
 }
@@ -46,6 +54,10 @@
   --success: #6fcf97;
   --danger: #ff8a80;
   --danger-bg: #3a1c1a;
+  --dim: #9fe1cb;
+  --dim-bg: #0f3b30;
+  --measure: #b5d4f4;
+  --measure-bg: #13314f;
   color-scheme: dark;
 }
 
@@ -61,6 +73,15 @@
   --color-success: var(--success);
   --color-danger: var(--danger);
   --color-danger-bg: var(--danger-bg);
+  --color-dim: var(--dim);
+  --color-dim-bg: var(--dim-bg);
+  --color-measure: var(--measure);
+  --color-measure-bg: var(--measure-bg);
+  /* Type scale: 11 captions, 12 labels, 13 body and controls, 14 section titles, 16 chart titles. */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
@@ -75,6 +96,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
+  font-size: 0.8125rem;
   overflow: hidden;
 }
 

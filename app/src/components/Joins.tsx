@@ -11,7 +11,11 @@ import {
   joinableRelations,
 } from "../model";
 import type { ColumnView, Dataset, JoinKey, JoinKind, Report } from "../types";
-import { SectionToggle } from "./icons";
+import { Icon, SectionToggle } from "./icons";
+/** The small "+" beside a section title. */
+const addIcon =
+  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-surface-2 hover:text-text disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent";
+
 
 const control =
   "min-h-7 w-full rounded-md border border-border bg-surface px-2 py-1 text-sm text-text focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60";
@@ -38,7 +42,7 @@ interface KeyDraft {
 }
 
 /** Joined datasets of the report: list, add, edit and delete. */
-export function JoinsSection({ report, schemas, onSave, onDelete, onCancelEdit }: Props) {
+export function JoinsSection({ report, schemas, onSave, onDelete, onCancelEdit, newRequest }: Props & { newRequest?: number }) {
   const joined = report.datasets.filter((d) => (d.joins ?? []).length > 0);
   // `null` means the form is closed; `original` is the name being edited, or null for a new dataset.
   const [editing, setEditing] = useState<{ original: string | null } | null>(null);
@@ -60,6 +64,15 @@ export function JoinsSection({ report, schemas, onSave, onDelete, onCancelEdit }
     setEditing({ original: null });
   };
 
+  // The data panel's "+ New" menu asks for a new one by bumping `newRequest`.
+  useEffect(() => {
+    if (newRequest) startNew();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newRequest]);
+
+  // Nothing to show until there is a joined dataset or one is being made.
+  if (joined.length === 0 && editing === null) return null;
+
   return (
     <section aria-labelledby="joins-heading" className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -71,15 +84,19 @@ export function JoinsSection({ report, schemas, onSave, onDelete, onCancelEdit }
           headingId="joins-heading"
           onToggle={() => setOpen((value) => !value)}
         />
-        <button type="button" className={small} onClick={startNew} disabled={editing !== null}>
-          Add joined dataset
+<button
+          type="button"
+          className={addIcon}
+          onClick={startNew}
+          disabled={editing !== null}
+          aria-label="Add joined dataset"
+          title="Add joined dataset"
+        >
+          <Icon name="plus" size={15} />
         </button>
       </div>
 
       <div id="joins-section" hidden={!open} className="space-y-1">
-        {joined.length === 0 && editing === null && (
-          <p className="px-2 text-xs text-muted">Combine two datasets on matching columns.</p>
-        )}
 
         {joined.length > 0 && (
           <ul className="flex flex-col gap-1" aria-label="Joined datasets list">
