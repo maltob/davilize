@@ -1086,7 +1086,9 @@ export default function App() {
                       )}
                       {render.error?.kind === "cancelled" && <p className="text-sm text-muted">The query was cancelled.</p>}
                       {!render.result && !render.error && !render.loading && (
-                        <p className="text-sm text-muted">Drop fields on the shelves to draw the chart.</p>
+                        <p role="status" className="text-sm text-muted">
+                          {render.hint ?? "Drop fields on the shelves to draw the chart."}
+                        </p>
                       )}
                       {render.result && (
                         <>

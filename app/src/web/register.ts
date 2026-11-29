@@ -1,17 +1,24 @@
-// Registers the service worker (production web build only) and reports when a new version of the
-// app is waiting. `onUpdate` receives a function that switches to it; the page reloads when the
-// switch happens.
+// Registers the service worker (production web build only) and reports two things: when a new
+// version of the app is waiting (`onUpdate` receives a function that switches to it; the page
+// reloads when the switch happens), and when the first visit has stored the whole app so it now
+// works offline (`onOfflineReady`).
 
 import { isWeb } from "./platform";
 
-export function registerServiceWorker(onUpdate: (apply: () => void) => void): void {
+export function registerServiceWorker(onUpdate: (apply: () => void) => void, onOfflineReady: () => void): void {
   if (!import.meta.env.PROD || !isWeb || !("serviceWorker" in navigator)) return;
 
   // The first install also takes control of the page; that is not an update, so do not reload.
   const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController || reloading) return;
+    if (!hadController) {
+      // The worker installs only after everything is stored, so this is the moment the app can
+      // run with no network.
+      onOfflineReady();
+      return;
+    }
+    if (reloading) return;
     reloading = true;
     location.reload();
   });

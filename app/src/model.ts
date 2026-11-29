@@ -3,6 +3,7 @@
 import type {
   Aggregate,
   CalculatedField,
+  ChartType,
   ColumnView,
   Dashboard,
   Dataset,
@@ -157,6 +158,31 @@ export function applySlots(visual: Visual, slots: Slots): Visual {
     }
   }
   return { ...visual, encodings, dimensions, measures };
+}
+
+/**
+ * Why the chart would draw nothing with these shelves (or encodings), or null when it can be
+ * drawn. The message says what to add, in the same words the shelves use. Without it the
+ * renderer would answer with "bar charts need the 'y' encoding".
+ */
+export function emptyChartHint(chart: ChartType, slots: Partial<Record<Slot, unknown>>): string | null {
+  switch (chart) {
+    case "bar":
+    case "line":
+      if (!slots.y) return "Add a measure to Rows to draw this chart.";
+      if (!slots.x) return "Add a field to Columns to draw this chart.";
+      return null;
+    case "scatter":
+      if (!slots.y) return "Add a measure to Rows to draw this chart.";
+      if (!slots.x) return "Add a measure to Columns to draw this chart.";
+      return null;
+    case "heatmap":
+      if (!slots.color) return "Add a measure to Color to draw this chart.";
+      if (!slots.x || !slots.y) return "Add a field to Columns and Rows to draw this chart.";
+      return null;
+    case "table":
+      return slots.x || slots.y ? null : "Add a field to Columns or Rows to draw this table.";
+  }
 }
 
 export function hasFields(visual: Visual): boolean {

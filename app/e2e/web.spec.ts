@@ -101,6 +101,24 @@ test.describe("building a chart by dragging fields", () => {
     await expect(firstChart(page)).toContainText("West");
   });
 
+  test("an unfinished chart says what to add instead of showing an error", async ({ page }) => {
+    await field(page, "region").dragTo(shelf(page, "Columns"));
+    const chart = page.getByRole("region", { name: "Chart" });
+    await expect(chart).toContainText("Add a measure to Rows to draw this chart.");
+    await expect(chart).not.toContainText("Query error");
+    await expect(chart).not.toContainText("encoding");
+    await field(page, "revenue").dragTo(shelf(page, "Rows"));
+    await expect(firstChart(page)).toContainText("West");
+  });
+
+  test("switching a text field to a measure counts it instead of summing", async ({ page }) => {
+    await field(page, "region").dragTo(shelf(page, "Columns"));
+    await page.getByLabel("Field kind for region on Columns").selectOption("measure");
+    const aggregate = page.getByLabel("Aggregation for region on Columns");
+    await expect(aggregate).toHaveValue("count_distinct");
+    await expect(aggregate.locator("option", { hasText: "Sum" })).toHaveCount(0);
+  });
+
   test("dropping a field on the chart puts it on a suitable shelf", async ({ page }) => {
     await field(page, "units").dragTo(page.getByRole("region", { name: "Chart" }));
     await expect(shelf(page, "Rows")).toContainText("units");
@@ -280,6 +298,9 @@ test("the app works offline after the first visit", async ({ page, context }) =>
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
+  // The first visit says so once the app is stored, rather than announcing an update.
+  await expect(page.getByRole("status").filter({ hasText: "works offline now" })).toBeVisible();
+  await expect(page.getByText("A new version of Davilize is ready.")).toHaveCount(0);
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Welcome to Davilize" })).toBeVisible();

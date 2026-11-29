@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { api, toApiError } from "./api";
 import type { ApiError, Filter, Parameter, RenderedVisual, Visual } from "./types";
-import { hasFields, requestValues } from "./model";
+import { emptyChartHint, hasFields, requestValues } from "./model";
 
 export interface RenderState {
   loading: boolean;
   result: RenderedVisual | null;
   error: ApiError | null;
+  /** What to add before the chart can be drawn; set instead of an error while shelves are incomplete. */
+  hint?: string;
 }
 
 const IDLE: RenderState = { loading: false, result: null, error: null };
@@ -33,6 +35,12 @@ export function useRender(
   useEffect(() => {
     if (!visual || !hasFields(visual)) {
       setState(IDLE);
+      return;
+    }
+    const hint = emptyChartHint(visual.chart, visual.encodings);
+    if (hint && visual.chart !== "table") {
+      // Not an error: the chart is simply not finished, so do not send it to the engine.
+      setState({ loading: false, result: null, error: null, hint });
       return;
     }
     if (blocked) {

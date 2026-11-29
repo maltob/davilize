@@ -5,6 +5,7 @@ import {
   CHART_TYPES,
   aggregatesFor,
   defaultAgg,
+  emptyChartHint,
   SLOTS,
   limitDraft,
   limitFromDraft,
@@ -33,30 +34,6 @@ export const CHART_HINTS: Record<ChartType, string> = {
   table: "Table: each field on Columns or Rows becomes a column, with one row per result.",
   heatmap: "Heatmap: a dimension on Columns, another on Rows, and a measure on Color.",
 };
-
-/**
- * Why the chart would draw nothing with these shelves, or null when it can be drawn. The
- * message says what to add, in the same words the shelves use.
- */
-export function emptyChartHint(chart: ChartType, slots: Slots): string | null {
-  switch (chart) {
-    case "bar":
-    case "line":
-      if (!slots.y) return "Add a measure to Rows to draw this chart.";
-      if (!slots.x) return "Add a field to Columns to draw this chart.";
-      return null;
-    case "scatter":
-      if (!slots.y) return "Add a measure to Rows to draw this chart.";
-      if (!slots.x) return "Add a measure to Columns to draw this chart.";
-      return null;
-    case "heatmap":
-      if (!slots.color) return "Add a measure to Color to draw this chart.";
-      if (!slots.x || !slots.y) return "Add a field to Columns and Rows to draw this chart.";
-      return null;
-    case "table":
-      return slots.x || slots.y ? null : "Add a field to Columns or Rows to draw this table.";
-  }
-}
 
 /** Whether a field may be dropped on a shelf, and what the drop zone says about it. */
 interface DropCheck {

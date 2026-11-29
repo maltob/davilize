@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { aggregatesFor, defaultAgg, expectedKind, pillFor, smartSlot } from "./model.ts";
+import { aggregatesFor, defaultAgg, emptyChartHint, expectedKind, pillFor, smartSlot } from "./model.ts";
 import type { ColumnView } from "./types.ts";
 
 const col = (name: string, family: ColumnView["family"], role: ColumnView["role"]): ColumnView => ({
@@ -86,4 +86,14 @@ test("a field dropped on the chart goes to the first shelf that suits it", () =>
   assert.notEqual(smartSlot("bar", revenue, bar), "size");
   // When every shelf is taken, the field replaces the main shelf of its kind.
   assert.equal(smartSlot("bar", revenue, bar), "y");
+});
+
+test("an unfinished chart is described by what to add", () => {
+  assert.equal(emptyChartHint("bar", { x: "region" }), "Add a measure to Rows to draw this chart.");
+  assert.equal(emptyChartHint("bar", { y: "revenue" }), "Add a field to Columns to draw this chart.");
+  assert.equal(emptyChartHint("bar", { x: "region", y: "revenue" }), null);
+  assert.equal(emptyChartHint("scatter", { y: "a" }), "Add a measure to Columns to draw this chart.");
+  assert.equal(emptyChartHint("heatmap", { x: "a", y: "b" }), "Add a measure to Color to draw this chart.");
+  assert.equal(emptyChartHint("table", {}), "Add a field to Columns or Rows to draw this table.");
+  assert.equal(emptyChartHint("table", { x: "a" }), null);
 });
