@@ -22,6 +22,16 @@ function readColours(): ChartColours {
   };
 }
 
+/**
+ * Stretches a single-view chart across its card. Faceted and concatenated charts keep the width
+ * dv-render gave them, because "container" width does not apply to them.
+ */
+function fitWidth(spec: Record<string, unknown>): Record<string, unknown> {
+  const composite = ["facet", "repeat", "concat", "hconcat", "vconcat"].some((key) => key in spec);
+  if (composite || !("mark" in spec || "layer" in spec)) return spec;
+  return { ...spec, width: "container", autosize: { type: "fit-x", contains: "padding" } };
+}
+
 /** Whether a spec is a table chart. A table chart is always shown as a table. */
 export function isTableSpec(spec: Record<string, unknown>): boolean {
   return readSpec(spec).kind === "table";
@@ -79,7 +89,7 @@ export function ChartView({
     let current = true;
     let result: Result | undefined;
     setError(null);
-    const themed = themedSpec(spec, chartThemeConfig(readColours())) as VisualizationSpec;
+    const themed = fitWidth(themedSpec(spec, chartThemeConfig(readColours()))) as VisualizationSpec;
     embed(element, themed, { actions: false, renderer: "svg" })
       .then((embedded) => {
         if (current) result = embedded;
@@ -97,7 +107,7 @@ export function ChartView({
   return (
     <div className="flex flex-col gap-2">
       {drawn ? (
-        <div ref={host} role="img" aria-label={summary} className="chart-host overflow-x-auto" />
+        <div ref={host} role="img" aria-label={summary} className="chart-host w-full overflow-x-auto" />
       ) : (
         <DataTable spec={spec} caption={label} />
       )}

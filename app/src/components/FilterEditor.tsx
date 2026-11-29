@@ -39,7 +39,7 @@ export function FilterEditor({ title, filters, columns, parameters, visual, onCh
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{title}</h3>
+        <h3 className="text-sm font-semibold text-text">{title}</h3>
         <button
           type="button"
           onClick={() => first && onChange([...filters, { field: first.name, op: "is_not_null", values: [] }])}
@@ -49,7 +49,7 @@ export function FilterEditor({ title, filters, columns, parameters, visual, onCh
           Add filter
         </button>
       </div>
-      {filters.length === 0 && <p className="text-sm text-muted">No filters.</p>}
+      {filters.length === 0 && <p className="text-xs text-muted">Drag a field here or choose Add filter.</p>}
       {filters.map((filter, index) => (
         <FilterRow
           key={index}
@@ -62,9 +62,6 @@ export function FilterEditor({ title, filters, columns, parameters, visual, onCh
           onRemove={() => onChange(filters.filter((_, i) => i !== index))}
         />
       ))}
-      {parameters.length === 0 && (
-        <p className="text-xs text-muted">Declare a parameter in the Parameters panel to filter by a runtime value.</p>
-      )}
     </div>
   );
 }

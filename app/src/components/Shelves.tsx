@@ -88,7 +88,7 @@ function dropProps(
 }
 
 function dropClass(drag: DropCheck | null): string {
-  if (!drag) return "border-border bg-surface";
+  if (!drag) return "border-transparent bg-surface-2";
   return drag.valid ? "border-accent bg-accent/10" : "border-danger bg-danger-bg";
 }
 
@@ -187,7 +187,7 @@ export function MarksCard({
   return (
     <div className="flex flex-col gap-3">
       <fieldset className="flex flex-col gap-1">
-        <legend className="text-xs font-semibold uppercase tracking-wide text-muted">Chart type</legend>
+        <legend className="text-xs font-medium text-muted">Chart type</legend>
         <div
           role="radiogroup"
           aria-label="Chart type"
@@ -235,7 +235,7 @@ export function MarksCard({
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <label className="flex flex-col gap-1 text-xs font-semibold uppercase tracking-wide text-muted">
+        <label className="flex flex-col gap-1 text-xs font-medium text-muted">
           Sort by
           <select
             className={`${control} normal-case tracking-normal`}
@@ -253,7 +253,7 @@ export function MarksCard({
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-xs font-semibold uppercase tracking-wide text-muted">
+        <label className="flex flex-col gap-1 text-xs font-medium text-muted">
           Direction
           <select
             className={`${control} normal-case tracking-normal`}
@@ -312,7 +312,7 @@ function ShelfSlot({
       {...dropProps(check, onDrop, setDrag)}
       className={`flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border-2 border-dashed px-2 py-1.5 ${dropClass(drag)}`}
     >
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{label}</h3>
+      <h3 className="w-16 shrink-0 text-sm font-medium text-text">{label}</h3>
       <span id={hintId} className="text-xs text-muted">
         {hint}
       </span>
@@ -430,7 +430,7 @@ function FiltersShelf({
       {...dropProps(valid, onDrop, setDrag)}
       className={`flex flex-col gap-2 rounded-md border-2 border-dashed p-2 ${dropClass(drag)}`}
     >
-      <p id="filters-shelf-hint" className="text-xs text-muted">
+      <p id="filters-shelf-hint" className={drag ? "text-xs text-muted" : "sr-only"}>
         {drag ? drag.message : "Filters keep rows that match. Totals filter measures after grouping."}
       </p>
       <FilterEditor
@@ -470,7 +470,7 @@ function LimitField({
 
   return (
     <div role="group" aria-labelledby="row-limit-label" className="col-span-2 flex flex-col gap-1">
-      <span id="row-limit-label" className="text-xs font-semibold uppercase tracking-wide text-muted">
+      <span id="row-limit-label" className="text-xs font-medium text-muted">
         Row limit
       </span>
       <div className="flex flex-wrap items-center gap-2">

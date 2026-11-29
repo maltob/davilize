@@ -112,8 +112,10 @@ const LAYOUT_KEY = "davilize.layout";
 interface LayoutPrefs {
   panelWidth: number;
   panelCollapsed: boolean;
+  /** The chart settings inspector on the right of the chart builder. */
+  inspectorOpen: boolean;
 }
-const DEFAULT_LAYOUT: LayoutPrefs = { panelWidth: PANEL_DEFAULT, panelCollapsed: false };
+const DEFAULT_LAYOUT: LayoutPrefs = { panelWidth: PANEL_DEFAULT, panelCollapsed: false, inspectorOpen: true };
 
 function clampPanel(width: number): number {
   return Math.min(PANEL_MAX, Math.max(PANEL_MIN, Math.round(width)));
@@ -130,6 +132,7 @@ function loadLayout(): LayoutPrefs {
         typeof saved?.panelWidth === "number" && Number.isFinite(saved.panelWidth) ? clampPanel(saved.panelWidth) : PANEL_DEFAULT,
       // A narrow window always starts with the panel hidden, whatever a wider window saved.
       panelCollapsed: saved?.panelCollapsed === true || narrowWindow(),
+      inspectorOpen: typeof saved?.inspectorOpen === "boolean" ? saved.inspectorOpen : !narrowWindow(),
     };
   } catch {
     return firstLayout();
@@ -138,7 +141,7 @@ function loadLayout(): LayoutPrefs {
 
 /** Layout before the user has chosen one: on a narrow window the data panel starts hidden, so the chart gets the room. */
 function firstLayout(): LayoutPrefs {
-  return { ...DEFAULT_LAYOUT, panelCollapsed: narrowWindow() };
+  return { ...DEFAULT_LAYOUT, panelCollapsed: narrowWindow(), inspectorOpen: !narrowWindow() };
 }
 
 function narrowWindow(): boolean {
@@ -493,6 +496,10 @@ export default function App() {
 
   function togglePanel() {
     setLayout((current) => ({ ...current, panelCollapsed: !current.panelCollapsed }));
+  }
+
+  function toggleInspector() {
+    setLayout((current) => ({ ...current, inspectorOpen: !current.inspectorOpen }));
   }
 
   /** Keyboard shortcuts: Ctrl+B toggles the data panel; Ctrl+Z and Ctrl+Shift+Z / Ctrl+Y undo and redo. */
@@ -890,6 +897,32 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
+        {!onDashboard && (
+          <nav aria-label="Panes" className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-border bg-surface py-2">
+            <RailButton
+              label="Fields (Ctrl+B)"
+              pressed={!panelCollapsed}
+              controls="data-panel"
+              onClick={togglePanel}
+              icon={<path d="M4 6h16M4 12h16M4 18h10" />}
+            />
+            {view === "builder" && draft && (
+              <RailButton
+                label="Chart settings"
+                pressed={layout.inspectorOpen}
+                controls="chart-inspector"
+                onClick={toggleInspector}
+                icon={
+                  <>
+                    <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+                    <circle cx="16" cy="7" r="2" />
+                    <circle cx="10" cy="17" r="2" />
+                  </>
+                }
+              />
+            )}
+          </nav>
+        )}
         <aside
           id="data-panel"
           aria-label="Data panel"
@@ -963,9 +996,22 @@ export default function App() {
               ) : (
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto min-[1000px]:flex-row min-[1000px]:overflow-hidden">
                   <aside
-                    aria-label="Filters and marks"
-                    className="order-2 flex shrink-0 flex-col gap-4 border-t border-border p-3 min-[1000px]:order-1 min-[1000px]:w-64 min-[1000px]:overflow-y-auto min-[1000px]:border-r min-[1000px]:border-t-0"
+                    id="chart-inspector"
+                    aria-label="Chart settings"
+                    hidden={!layout.inspectorOpen}
+                    className="order-2 flex shrink-0 flex-col gap-5 border-t border-border bg-surface p-4 min-[1000px]:order-3 min-[1000px]:w-72 min-[1000px]:overflow-y-auto min-[1000px]:border-l min-[1000px]:border-t-0"
                   >
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-semibold text-text">Chart settings</h2>
+                      <button
+                        type="button"
+                        onClick={toggleInspector}
+                        aria-label="Close chart settings"
+                        className="rounded px-1.5 text-lg leading-none text-muted hover:bg-surface-2 hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+                      >
+                        ×
+                      </button>
+                    </div>
                     <FiltersCard
                       visual={draft}
                       columns={columns}
@@ -973,8 +1019,7 @@ export default function App() {
                       onChange={(patch) => updateDraft((v) => ({ ...v, ...patch }))}
                       onFieldDrop={addField}
                     />
-                    <section aria-label="Marks" className="flex flex-col gap-2">
-                      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Marks</h3>
+                    <section aria-label="Marks" className="flex flex-col gap-2 border-t border-border pt-4">
                       <MarksCard
                         visual={draft}
                         slots={slots}
@@ -988,13 +1033,13 @@ export default function App() {
                     </section>
                   </aside>
 
-                  <div className="order-1 flex min-w-0 shrink-0 flex-col gap-3 p-3 min-[1000px]:order-2 min-[1000px]:min-h-0 min-[1000px]:flex-1 min-[1000px]:overflow-y-auto">
+                  <div className="order-1 flex min-w-0 shrink-0 flex-col gap-3 p-4 min-[1000px]:order-2 min-[1000px]:min-h-0 min-[1000px]:flex-1 min-[1000px]:overflow-y-auto">
                     <AxisShelves visual={draft} slots={slots} columns={columns} onSlot={setSlot} onSlotMove={moveSlot} onFieldDrop={addField} />
                     <ShelvesHint visual={draft} slots={slots} />
 
                     <div className="flex flex-wrap items-end gap-2">
                       <div className="min-w-0 flex-1">
-                        <label htmlFor="visual-title" className="text-xs font-semibold uppercase tracking-wide text-muted">
+                        <label htmlFor="visual-title" className="text-xs font-medium text-muted">
                           Chart title
                         </label>
                         <input
@@ -1056,7 +1101,7 @@ export default function App() {
                         </p>
                       )}
                       <div className="flex items-center gap-2 text-sm text-muted">
-                        <span className="font-medium text-text">{draft.title || autoTitle(draft)}</span>
+                        <h2 className="text-base font-semibold text-text">{draft.title || autoTitle(draft)}</h2>
                         {render.result && !isTableSpec(render.result.spec) && (
                           <ShowTableToggle
                             className="ml-auto"
@@ -1229,23 +1274,6 @@ export default function App() {
               >
                 + Dashboard
               </button>
-              {!onDashboard && (
-              <button
-                type="button"
-                aria-expanded={!panelCollapsed}
-                aria-controls="data-panel"
-                aria-keyshortcuts="Control+B"
-                title="Show or hide the data panel (Ctrl+B)"
-                onClick={togglePanel}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-sm font-medium text-muted hover:bg-surface-2 hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="4" width="18" height="16" rx="2" />
-                  <path d="M9 4v16" />
-                </svg>
-                Data panel
-              </button>
-              )}
             </div>
           </div>
         </main>
@@ -1580,5 +1608,38 @@ function VisualCard({
       )}
       {state.result && <ChartView spec={state.result.spec} showTable={showTable} />}
     </article>
+  );
+}
+
+/** A square icon button in the left rail that shows or hides a pane. */
+function RailButton({
+  label,
+  pressed,
+  controls,
+  onClick,
+  icon,
+}: {
+  label: string;
+  pressed: boolean;
+  controls: string;
+  onClick: () => void;
+  icon: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      aria-controls={controls}
+      onClick={onClick}
+      className={`flex h-8 w-8 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-accent ${
+        pressed ? "bg-accent/15 text-accent" : "text-muted hover:bg-surface-2 hover:text-text"
+      }`}
+    >
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        {icon}
+      </svg>
+    </button>
   );
 }

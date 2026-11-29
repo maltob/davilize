@@ -120,7 +120,7 @@ export function SectionToggle({
         aria-expanded={open}
         aria-controls={controls}
         onClick={onToggle}
-        className="flex min-h-7 w-full items-center gap-1.5 rounded px-1 text-left text-xs font-semibold uppercase tracking-wide text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+        className="flex min-h-7 w-full items-center gap-1.5 rounded px-1 text-left text-sm font-semibold text-text hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
       >
         <Chevron open={open} />
         <span className="min-w-0">

@@ -128,7 +128,7 @@ export function DataPanel({
           <FieldGroup title="Dimensions" hint="Example: region or month" columns={dimensions} onAddField={onAddField} />
           <FieldGroup title="Measures" hint="Example: revenue or units" columns={measures} onAddField={onAddField} />
           <p className="text-xs text-muted">
-            Drag a field onto a shelf, or use the Add to menu. Numbers start as measures; change the kind on the shelf.
+            Drag a field onto a shelf, or use its + menu. Numbers start as measures; change the kind on the shelf.
           </p>
           <CalculatedFieldsSection
             report={report}
@@ -208,9 +208,10 @@ function FieldGroup({
                     const target = event.target.value as FieldTarget | "";
                     if (target) onAddField(column, target);
                   }}
-                  className="min-h-7 max-w-28 rounded border border-border bg-surface px-1 text-xs focus-visible:outline-2 focus-visible:outline-accent"
+                  className="h-7 w-7 shrink-0 cursor-pointer appearance-none rounded border border-transparent bg-transparent text-center text-base leading-none text-muted hover:border-border hover:bg-surface-2 hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  <option value="">Add to...</option>
+                  <option value="" disabled hidden>+</option>
+                  <option value="" disabled>Add to…</option>
                   {SLOTS.map((slot) => (
                     <option key={slot.key} value={slot.key}>
                       {slot.label}
