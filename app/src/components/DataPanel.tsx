@@ -47,7 +47,7 @@ function sourceLabel(dataset: Dataset | undefined, sources: Source[]): string {
 
 /**
  * The Fields pane: the dataset picker, a field search, and the dimensions and measures to drag
- * onto shelves. Calculated fields, joined datasets and parameters are made from the "New" menu
+ * onto shelves. Calculated fields, joined datasets and parameters are made from the "Add" menu
  * and listed only once there are some.
  */
 export function DataPanel({
@@ -71,7 +71,7 @@ export function DataPanel({
 }: Props) {
   const columns = active ? schemas[active] ?? [] : [];
   const [query, setQuery] = useState("");
-  // Bumped by the "New" menu; each section opens its form when its counter changes.
+  // Bumped by the "Add" menu; each section opens its form when its counter changes.
   const [requests, setRequests] = useState({ calc: 0, join: 0, param: 0 });
   const ask = (key: keyof typeof requests) => setRequests((r) => ({ ...r, [key]: r[key] + 1 }));
   const needle = query.trim().toLowerCase();
@@ -91,18 +91,18 @@ export function DataPanel({
             Data
           </h2>
           <MenuButton
-            menuLabel="New"
+            menuLabel="Add"
             className={newButton}
             disabled={busy}
             items={[
-              { label: "Add data files…", icon: "database", onSelect: onAddFiles },
+              { label: "Data files…", icon: "database", onSelect: onAddFiles },
               { label: "Calculated field", icon: "fx", onSelect: () => ask("calc"), disabled: !active, separator: true },
               { label: "Joined dataset", icon: "dashboard", onSelect: () => ask("join"), disabled: datasets.length === 0 },
               { label: "Parameter", icon: "at", onSelect: () => ask("param") },
             ]}
           >
             <Icon name="plus" size={14} />
-            New
+            Add
           </MenuButton>
         </div>
         {datasets.length === 0 ? (

@@ -7,6 +7,7 @@
 
 import { zipSync } from "fflate";
 
+import { clearDraft } from "./draft";
 import { clearStored, deleteStored, listStored, readStored, writeStored } from "./opfs";
 import { apiError } from "./wasm";
 
@@ -103,6 +104,7 @@ export async function clearStoredFiles(): Promise<void> {
   store.clear();
   raw.clear();
   await clearStored();
+  await clearDraft();
 }
 
 /** Shows the browser's file chooser. Resolves to null when the user cancels. */

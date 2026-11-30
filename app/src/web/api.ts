@@ -2,7 +2,8 @@
 
 import type { Dataset, Filter, ImportedReport, Parameter, Report, Visual } from "../types";
 import { engine, guard } from "./engine";
-import { download, putFile } from "./files";
+import { clearDraft, readDraft, writeDraft } from "./draft";
+import { download, filesReady, putFile } from "./files";
 import { unwrap, wasm } from "./wasm";
 
 export const webApi = {
@@ -34,3 +35,24 @@ export const webApi = {
   cancelQuery: () => guard(() => engine.cancel()),
   createSampleReport: () => guard(() => engine.createSample()),
 };
+
+/**
+ * Reopens the report kept by the draft autosave, with its data files. Resolves to null when there
+ * is no draft. A draft that cannot be opened (its data files were removed) is thrown away.
+ */
+export async function restoreDraft() {
+  const draft = await readDraft();
+  if (!draft) return null;
+  try {
+    await filesReady;
+    const opened = await guard(() =>
+      engine.openReportText(JSON.stringify(draft.report), draft.path ?? "Untitled report"),
+    );
+    return { opened, path: draft.path };
+  } catch (error) {
+    await clearDraft();
+    throw error;
+  }
+}
+
+export { clearDraft, writeDraft };

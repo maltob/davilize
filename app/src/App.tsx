@@ -54,9 +54,10 @@ import {
   type Pill,
   type Slot,
 } from "./model";
+import { clearDraft, restoreDraft, writeDraft } from "./web/api";
 import { isWeb, WEB_EXPORT_FORMATS } from "./web/platform";
 import { onEngineStarting } from "./web/status";
-import type { ApiError, CalculatedField, ColumnView, Dashboard, Dataset, Parameter, Report, Visual } from "./types";
+import type { ApiError, CalculatedField, ColumnView, Dashboard, Dataset, OpenedReport, Parameter, Report, Visual } from "./types";
 
 const ALL_EXPORT_FORMATS = [
   { value: "html", label: "HTML page" },
@@ -680,23 +681,55 @@ export default function App() {
     });
   }
 
+  /** Shows an opened report: its first chart in the builder, with a fresh undo history. */
+  function showOpened(opened: OpenedReport, path: string | null, dirty: boolean) {
+    setHist(createHistory(opened.report));
+    setReportPath(path);
+    setReportDirty(dirty);
+    setParamValues({});
+    setDashboardId(null);
+    setSchemas(Object.fromEntries(opened.datasets.map((d) => [d.name, d.columns])));
+    const first = opened.report.visuals[0];
+    const dataset = first?.dataset ?? opened.report.datasets[0]?.name ?? null;
+    setActiveDataset(dataset);
+    setDraft(first ?? (dataset ? blankVisual(dataset, newVisualId(opened.report)) : null));
+    setView("builder");
+  }
+
   async function openReportAt(path: string) {
     await run("Opening report", async () => {
       const opened = await api.openReport(path);
-      setHist(createHistory(opened.report));
-      setReportPath(opened.path);
-      setReportDirty(false);
-      setParamValues({});
-      setDashboardId(null);
-      setSchemas(Object.fromEntries(opened.datasets.map((d) => [d.name, d.columns])));
-      const first = opened.report.visuals[0];
-      const dataset = first?.dataset ?? opened.report.datasets[0]?.name ?? null;
-      setActiveDataset(dataset);
-      setDraft(first ?? (dataset ? blankVisual(dataset, newVisualId(opened.report)) : null));
-      setView("builder");
+      showOpened(opened, opened.path, false);
       notify(`Opened ${opened.path}`);
     });
   }
+
+  // Web version: unsaved work is kept in this browser as you edit and comes back on the next
+  // visit, since a saved report is a download the page cannot write over. Nothing is kept or
+  // cleared until the previous visit's work has been looked for, so it is not thrown away first.
+  const [draftChecked, setDraftChecked] = useState(!isWeb);
+  useEffect(() => {
+    if (!isWeb) return;
+    restoreDraft()
+      .then((restored) => {
+        if (!restored) return;
+        showOpened(restored.opened, restored.path, true);
+        notify("Your unsaved changes from last time are back.");
+      })
+      .catch((e) => notify(`Your unsaved changes from last time could not be reopened: ${toApiError(e).message}`, "error"))
+      .finally(() => setDraftChecked(true));
+    // Once, on the first visit to the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!isWeb || !draftChecked) return;
+    if (!reportDirty) {
+      void clearDraft();
+      return;
+    }
+    const timer = window.setTimeout(() => void writeDraft(report, reportPath), 300);
+    return () => window.clearTimeout(timer);
+  }, [draftChecked, report, reportPath, reportDirty]);
 
   async function saveReport(asNew: boolean) {
     let path = reportPath;
@@ -711,7 +744,7 @@ export default function App() {
       setHist((h) => replace(h, stored));
       setReportPath(target);
       setReportDirty(false);
-      notify(`Saved ${target}. Unsaved chart edits are not part of the report.`, "success");
+      notify(`Saved ${target}.`, "success");
     });
   }
 

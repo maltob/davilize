@@ -46,7 +46,7 @@ export function ParametersSection({
     setEditing({ original: null });
   };
 
-  // The data panel's "+ New" menu asks for a new one by bumping `newRequest`.
+  // The data panel's "+ Add" menu asks for a new one by bumping `newRequest`.
   useEffect(() => {
     if (newRequest) startNew();
     // eslint-disable-next-line react-hooks/exhaustive-deps

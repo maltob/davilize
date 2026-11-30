@@ -327,8 +327,13 @@ class WebEngine {
   async openReport(path: string): Promise<OpenedReport> {
     const bytes = await readFile(path);
     if (!bytes) throw apiError("io", `file not found: ${baseName(path)}`);
+    return this.openReportText(new TextDecoder().decode(bytes), path);
+  }
+
+  /** Opens a report from its text (a .dvz file's contents, or a kept draft). `path` is the name it is shown under. */
+  async openReportText(text: string, path: string): Promise<OpenedReport> {
     const w = await wasm();
-    const report = unwrap<{ report: Report }>(w.open_report(new TextDecoder().decode(bytes))).report;
+    const report = unwrap<{ report: Report }>(w.open_report(text)).report;
     const missing: string[] = [];
     for (const source of report.sources) {
       if (source.type === "file" && !hasFile(source.path)) missing.push(baseName(source.path));

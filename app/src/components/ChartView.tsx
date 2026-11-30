@@ -38,8 +38,9 @@ export function isTableSpec(spec: Record<string, unknown>): boolean {
 }
 
 /**
- * The "Show as table" switch. It is small and sits in a chart's header row, so the
- * owner of the chart renders it and holds its state.
+ * The switch between a chart and its table. Its label names the view it switches to
+ * ("Show as table", then "Show as chart"). It is small and sits in a chart's header row,
+ * so the owner of the chart renders it and holds its state.
  */
 export function ShowTableToggle({
   pressed,
@@ -53,11 +54,10 @@ export function ShowTableToggle({
   return (
     <button
       type="button"
-      aria-pressed={pressed}
       onClick={onToggle}
       className={`min-h-7 shrink-0 rounded border border-border bg-surface px-2 text-xs font-medium text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className}`}
     >
-      Show as table
+      {pressed ? "Show as chart" : "Show as table"}
     </button>
   );
 }

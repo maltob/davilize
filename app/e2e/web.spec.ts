@@ -10,6 +10,9 @@ const example = (name: string) => resolve(here, "../../examples", name);
 const generated = (name: string) => resolve(here, "../../site/examples", name);
 
 /** Clicks `button`, which opens the browser's file chooser, and answers it with `files`. */
+const field = (page: Page, name: string) => page.locator(`#data-panel [draggable=true][title^="${name} ("]`);
+const shelf = (page: Page, name: string) => page.getByRole("region", { name: `${name} shelf` });
+
 async function choose(page: Page, button: string, files: string[], exact = true) {
   // Open, Import and Save as live in the File menu.
   const inFileMenu = ["Open report", "Import Tableau / Power BI...", "Import Power BI folder..."].includes(button);
@@ -87,8 +90,6 @@ test("charts and dashboards are tabs along the bottom", async ({ page }) => {
 
 test.describe("building a chart by dragging fields", () => {
   // The draggable label carries the field name and type as its title, e.g. "region (VARCHAR)".
-  const field = (page: Page, name: string) => page.locator(`#data-panel [draggable=true][title^="${name} ("]`);
-  const shelf = (page: Page, name: string) => page.getByRole("region", { name: `${name} shelf` });
 
   test.beforeEach(async ({ page }) => {
     await choose(page, "Open data files", [example("sample.csv")]);
@@ -251,7 +252,7 @@ test("calculated fields from a report are listed", async ({ page }) => {
 test("a calculated field that reads files is refused", async ({ page }) => {
   await page.getByRole("button", { name: "Try the sample report" }).click();
   await expect(page).toHaveTitle(/Sample sales - Davilize/);
-  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("menuitem", { name: "Calculated field" }).click();
   await page.locator("#calc-new-name").fill("evil");
   await page.locator("#calc-new-expression").fill("read_csv('/etc/passwd')");
@@ -261,7 +262,7 @@ test("a calculated field that reads files is refused", async ({ page }) => {
 test("a calculated field with a mistyped column suggests the right one", async ({ page }) => {
   await page.getByRole("button", { name: "Try the sample report" }).click();
   await expect(page).toHaveTitle(/Sample sales - Davilize/);
-  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("menuitem", { name: "Calculated field" }).click();
   await page.locator("#calc-new-name").fill("typo");
   await page.locator("#calc-new-expression").fill("revenue / unitz");
@@ -355,6 +356,34 @@ test("files and reports are kept across a reload", async ({ page }) => {
   await page.reload();
   await page.getByRole("button", { name: "Clear everything kept in this browser" }).click();
   await expect(page.getByRole("heading", { name: "Kept in this browser" })).toHaveCount(0);
+});
+
+test("unsaved work comes back after a reload", async ({ page }) => {
+  await choose(page, "Open data files", [example("sample.csv")], false);
+  await field(page, "region").dragTo(shelf(page, "Columns"));
+  await field(page, "revenue").dragTo(shelf(page, "Rows"));
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  // The draft is written shortly after the edit.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        try {
+          const root = await navigator.storage.getDirectory();
+          const dir = await root.getDirectoryHandle("davilize-draft");
+          const text = await (await (await dir.getFileHandle("report.json")).getFile()).text();
+          return JSON.parse(text).report.visuals.length;
+        } catch {
+          return 0;
+        }
+      }),
+    )
+    .toBe(1);
+
+  await page.reload();
+  await expect(page.getByText("Your unsaved changes from last time are back.")).toBeVisible();
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+  await expect(shelf(page, "Columns")).toContainText("region");
+  await expect(shelf(page, "Rows")).toContainText("Sum of revenue");
 });
 
 test("the page makes no requests to other sites", async ({ page, baseURL }) => {
