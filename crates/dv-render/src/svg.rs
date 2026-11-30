@@ -6,6 +6,8 @@
 //! x values (in first-seen order, so the query's sort order is kept), and a
 //! colour legend for the colour encoding. Size maps to radius for scatter points.
 
+use std::collections::HashMap;
+
 use dv_core::{ChartType, Stack};
 
 use crate::html::escape_html;
@@ -16,6 +18,8 @@ const WIDTH: f64 = 800.0;
 const HEIGHT: f64 = 500.0;
 const LEFT: f64 = 84.0;
 const RIGHT: f64 = 180.0;
+/// The left margin for bars across, which holds the category names.
+const LEFT_ACROSS: f64 = 160.0;
 const TOP: f64 = 56.0;
 const BOTTOM: f64 = 96.0;
 /// Series colours are the shared Okabe-Ito palette, so SVG, PNG and the HTML report agree.
@@ -110,25 +114,32 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
 
     // Bars with a Color series are stacked unless the chart asks for them side by side;
     // 100% bars show each series as its share of the category's total.
-    let stack = if kind == ChartType::Bar && !series.is_empty() {
-        rendered.options.stack()
-    } else {
-        Stack::Grouped
+    // Areas with a Color series stack too (as in the app), either on zero or as 100%.
+    let stack = match kind {
+        _ if series.is_empty() => Stack::Grouped,
+        ChartType::Bar => rendered.options.stack(),
+        ChartType::Area if rendered.options.stack() == Stack::Percent => Stack::Percent,
+        ChartType::Area => Stack::Stacked,
+        _ => Stack::Grouped,
     };
+    let horizontal = kind == ChartType::Bar && rendered.options.horizontal();
     let mut bases = vec![0.0; points.len()];
     if stack != Stack::Grouped {
-        let mut totals = vec![0.0; categories.len()];
+        // Stack per x value: a category index, or a number on a linear axis.
+        let mut totals: HashMap<u64, f64> = HashMap::new();
         for p in &points {
-            totals[p.x as usize] += p.y;
+            *totals.entry(p.x.to_bits()).or_default() += p.y;
         }
-        let mut running = vec![0.0; categories.len()];
+        let mut running: HashMap<u64, f64> = HashMap::new();
         for (i, p) in points.iter_mut().enumerate() {
-            let c = p.x as usize;
-            if stack == Stack::Percent && totals[c] != 0.0 {
-                p.y /= totals[c];
+            let key = p.x.to_bits();
+            let total = totals[&key];
+            if stack == Stack::Percent && total != 0.0 {
+                p.y /= total;
             }
-            bases[i] = running[c];
-            running[c] += p.y;
+            let run = running.entry(key).or_default();
+            bases[i] = *run;
+            *run += p.y;
         }
     }
     let tops: Vec<f64> = points.iter().zip(&bases).map(|(p, b)| p.y + b).collect();
@@ -142,7 +153,8 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
     };
 
     let plot = Plot {
-        left: LEFT,
+        // Bars across put the category names on the left, so they get more room.
+        left: if horizontal { LEFT_ACROSS } else { LEFT },
         right: WIDTH - RIGHT,
         top: TOP,
         bottom: HEIGHT - BOTTOM,
@@ -157,6 +169,10 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
         }
     };
     let band = (plot.right - plot.left) / categories.len().max(1) as f64;
+    // Bars across: values run left to right and categories top to bottom.
+    let across_px = |v: f64| plot.left + (v - y_start) / (y_end - y_start) * (plot.right - plot.left);
+    let across_band = (plot.bottom - plot.top) / categories.len().max(1) as f64;
+    let across_center = |i: f64| plot.top + (i + 0.5) * across_band;
 
     let mut out = String::new();
     out.push_str(&format!(
@@ -170,8 +186,21 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
         escape_html(&rendered.title)
     ));
 
-    // Gridlines and y ticks.
+    // Gridlines and value ticks.
     for tick in &y_ticks {
+        if horizontal {
+            let px = across_px(*tick);
+            out.push_str(&format!(
+                "<line x1=\"{px:.2}\" y1=\"{:.2}\" x2=\"{px:.2}\" y2=\"{:.2}\" stroke=\"#e4e7eb\"/>\n",
+                plot.top, plot.bottom
+            ));
+            out.push_str(&format!(
+                "<text x=\"{px:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">{}</text>\n",
+                plot.bottom + 18.0,
+                fmt_num(*tick)
+            ));
+            continue;
+        }
         let py = y_px(*tick);
         out.push_str(&format!(
             "<line x1=\"{:.2}\" y1=\"{py:.2}\" x2=\"{:.2}\" y2=\"{py:.2}\" stroke=\"#e4e7eb\"/>\n",
@@ -193,6 +222,21 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
             let n_series = if grouped { series.len().max(1) as f64 } else { 1.0 };
             let bar_width = band * 0.8 / n_series;
             for (p, base) in points.iter().zip(&bases) {
+                if horizontal {
+                    let bar_height = across_band * 0.8 / n_series;
+                    let slot = if grouped { p.series.unwrap_or(0) as f64 } else { 0.0 };
+                    let top = across_center(p.x) - across_band * 0.4 + slot * bar_height;
+                    let start = across_px(*base);
+                    let end = across_px(p.y + base);
+                    out.push_str(&format!(
+                        "<rect x=\"{:.2}\" y=\"{top:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\"/>\n",
+                        start.min(end),
+                        (end - start).abs(),
+                        bar_height.max(1.0),
+                        series_colour(p.series.unwrap_or(0))
+                    ));
+                    continue;
+                }
                 let cat_center = x_px(p.x);
                 let slot = if grouped { p.series.unwrap_or(0) as f64 } else { 0.0 };
                 let left = cat_center - band * 0.4 + slot * bar_width;
@@ -211,28 +255,34 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
             let filled = kind == ChartType::Area;
             let points_shown = kind == ChartType::Line && !rendered.options.hide_points;
             for s in 0..series_count {
-                let mut line: Vec<&Point> = points
+                // Each point with the value it stacks on (zero when not stacked).
+                let mut line: Vec<(&Point, f64)> = points
                     .iter()
-                    .filter(|p| p.series.unwrap_or(0) == s)
+                    .zip(bases.iter().copied())
+                    .filter(|(p, _)| p.series.unwrap_or(0) == s)
                     .collect();
                 if linear_x {
-                    line.sort_by(|a, b| a.x.total_cmp(&b.x));
+                    line.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
                 }
                 if line.is_empty() {
                     continue;
                 }
                 let coords: Vec<String> = line
                     .iter()
-                    .map(|p| format!("{:.2},{:.2}", x_px(p.x), y_px(p.y)))
+                    .map(|(p, base)| format!("{:.2},{:.2}", x_px(p.x), y_px(p.y + base)))
                     .collect();
                 if filled {
-                    // The area down to zero, under the line. Series overlap rather than stack here.
-                    let first = line.first().map(|p| x_px(p.x)).unwrap_or(plot.left);
-                    let last = line.last().map(|p| x_px(p.x)).unwrap_or(plot.right);
-                    let zero = y_px(0.0_f64.clamp(y_start, y_end));
+                    // The area between the line and the series below it (or zero).
+                    let floor: Vec<String> = line
+                        .iter()
+                        .rev()
+                        .map(|(p, base)| format!("{:.2},{:.2}", x_px(p.x), y_px(base.clamp(y_start, y_end))))
+                        .collect();
+                    let opacity = if stack == Stack::Grouped { 0.35 } else { 0.75 };
                     out.push_str(&format!(
-                        "<polygon points=\"{first:.2},{zero:.2} {} {last:.2},{zero:.2}\" fill=\"{}\" fill-opacity=\"0.35\"/>\n",
+                        "<polygon points=\"{} {}\" fill=\"{}\" fill-opacity=\"{opacity}\"/>\n",
                         coords.join(" "),
+                        floor.join(" "),
                         series_colour(s)
                     ));
                 }
@@ -244,11 +294,11 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
                 if !points_shown {
                     continue;
                 }
-                for p in &line {
+                for (p, base) in &line {
                     out.push_str(&format!(
                         "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3\" fill=\"{}\"/>\n",
                         x_px(p.x),
-                        y_px(p.y),
+                        y_px(p.y + base),
                         series_colour(s)
                     ));
                 }
@@ -283,7 +333,16 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
         "<line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#9aa5b1\"/>\n",
         plot.left, plot.top, plot.left, plot.bottom
     ));
-    if linear_x {
+    if horizontal {
+        for (i, name) in categories.iter().enumerate() {
+            out.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"end\" fill=\"#616e7c\">{}</text>\n",
+                plot.left - 8.0,
+                across_center(i as f64) + 4.0,
+                escape_html(&truncate(name, fit_chars(LEFT_ACROSS - 16.0)))
+            ));
+        }
+    } else if linear_x {
         for tick in x_ticks {
             let px = x_px(tick);
             out.push_str(&format!(
@@ -310,16 +369,18 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
             }
         }
     }
+    // Axis titles: bars across have the value along the bottom and the category up the side.
+    let (bottom_title, side_title) = if horizontal { (&y.name, &x.name) } else { (&x.name, &y.name) };
     out.push_str(&format!(
         "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n",
         (plot.left + plot.right) / 2.0,
         HEIGHT - 30.0,
-        escape_html(&x.name)
+        escape_html(bottom_title)
     ));
     let mid_y = (plot.top + plot.bottom) / 2.0;
     out.push_str(&format!(
         "<text transform=\"translate(18,{mid_y:.2}) rotate(-90)\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n",
-        escape_html(&y.name)
+        escape_html(side_title)
     ));
 
     // Legend for the colour encoding.

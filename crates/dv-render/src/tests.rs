@@ -873,9 +873,37 @@ fn horizontal_bars_swap_the_axes() {
         ..Default::default()
     };
     let v = with_options(visual("h", ChartType::Bar, enc("region", "total_revenue")), options);
-    let spec = prepare(&v, &[regions()]).unwrap().spec;
-    assert_eq!(spec["encoding"]["y"]["field"], "region");
-    assert_eq!(spec["encoding"]["x"]["field"], "total_revenue");
+    let rendered = prepare(&v, &[regions()]).unwrap();
+    assert_eq!(rendered.spec["encoding"]["y"]["field"], "region");
+    assert_eq!(rendered.spec["encoding"]["x"]["field"], "total_revenue");
+    // The SVG draws them across too: every bar starts at the plot's left edge and is
+    // shorter than it is wide, and the category names sit at the left, right-aligned.
+    let svg = svg::render(&rendered).unwrap();
+    let bars: Vec<&str> = svg.lines().filter(|l| l.starts_with("<rect x=\"160.00\"")).collect();
+    assert!(!bars.is_empty(), "{svg}");
+    for bar in bars {
+        let attr = |name: &str| -> f64 {
+            let at = bar.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+            bar[at..].split('"').next().unwrap().parse().unwrap()
+        };
+        assert!(attr("width") > attr("height"), "{bar}");
+    }
+    assert!(svg.contains("text-anchor=\"end\" fill=\"#616e7c\">North<"), "{svg}");
+}
+
+#[test]
+fn svg_stacks_areas_with_a_series() {
+    let mut e = enc("region", "revenue");
+    e.color = Some("product".into());
+    let flat = svg::render(&prepare(&visual("a", ChartType::Area, e.clone()), &[sales_by_product()]).unwrap()).unwrap();
+    let percent = with_options(
+        visual("p", ChartType::Area, e),
+        dv_core::ChartOptions { stack: Some(dv_core::Stack::Percent), ..Default::default() },
+    );
+    let full = svg::render(&prepare(&percent, &[sales_by_product()]).unwrap()).unwrap();
+    // Stacked areas are opaque bands; 100% areas reach the top of a 0–1 axis.
+    assert!(flat.contains("fill-opacity=\"0.75\""), "{flat}");
+    assert!(full.contains(">1<"), "{full}");
 }
 
 #[test]
