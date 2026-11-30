@@ -4,9 +4,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use dv_core::{
-    Aggregate, CalculatedField, ChartType, Dashboard, DashboardItem, Dataset, Encodings,
+    Aggregate, CalculatedField, ChartOptions, ChartType, Dashboard, DashboardItem, Dataset, Encodings,
     FileFormat, Filter, FilterOp, FilterScope, Join, JoinKey, JoinKind, Measure, Report, Sort,
-    SortDirection, Source, SourceKind, Visual,
+    Orientation, SortDirection, Source, SourceKind, Stack, Visual,
 };
 use serde_json::Value;
 
@@ -637,8 +637,11 @@ fn build(
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    Bar { horizontal: bool },
+    Bar { horizontal: bool, stack: Stack },
     Line,
+    Area { stack: Stack },
+    Pie { donut: bool },
+    Card,
     Scatter,
     Table,
     Matrix,
@@ -646,27 +649,29 @@ enum Kind {
 
 fn visual_kind(visual_type: &str, title: &str, warnings: &mut Vec<String>) -> Option<Kind> {
     Some(match visual_type {
-        "clusteredColumnChart" | "stackedColumnChart" | "hundredPercentStackedColumnChart" => {
-            Kind::Bar { horizontal: false }
-        }
-        "barChart" | "clusteredBarChart" | "stackedBarChart" | "hundredPercentStackedBarChart" => {
-            Kind::Bar { horizontal: true }
-        }
+        "clusteredColumnChart" => Kind::Bar { horizontal: false, stack: Stack::Grouped },
+        "stackedColumnChart" => Kind::Bar { horizontal: false, stack: Stack::Stacked },
+        "hundredPercentStackedColumnChart" => Kind::Bar { horizontal: false, stack: Stack::Percent },
+        "barChart" | "clusteredBarChart" => Kind::Bar { horizontal: true, stack: Stack::Grouped },
+        "stackedBarChart" => Kind::Bar { horizontal: true, stack: Stack::Stacked },
+        "hundredPercentStackedBarChart" => Kind::Bar { horizontal: true, stack: Stack::Percent },
         "lineChart" => Kind::Line,
-        "areaChart"
-        | "stackedAreaChart"
-        | "lineClusteredColumnComboChart"
-        | "lineStackedColumnComboChart" => {
+        "areaChart" | "stackedAreaChart" => Kind::Area { stack: Stack::Stacked },
+        "hundredPercentStackedAreaChart" => Kind::Area { stack: Stack::Percent },
+        "pieChart" => Kind::Pie { donut: false },
+        "donutChart" => Kind::Pie { donut: true },
+        "card" | "cardVisual" | "kpi" => Kind::Card,
+        "lineClusteredColumnComboChart" | "lineStackedColumnComboChart" => {
             warnings.push(format!(
                 "visual '{title}' ({visual_type}) was imported as a line chart"
             ));
             Kind::Line
         }
-        "pieChart" | "donutChart" | "funnel" | "treemap" => {
+        "funnel" | "treemap" => {
             warnings.push(format!(
                 "visual '{title}' ({visual_type}) was imported as a bar chart"
             ));
-            Kind::Bar { horizontal: false }
+            Kind::Bar { horizontal: false, stack: Stack::Grouped }
         }
         "scatterChart" => Kind::Scatter,
         "tableEx" | "table" => Kind::Table,
@@ -799,8 +804,12 @@ fn import_visual(
         }
         found
     };
+    let mut options = ChartOptions::default();
     let chart = match kind {
-        Kind::Bar { horizontal } => {
+        Kind::Bar { horizontal, stack } => {
+            if spec.roles.iter().any(|(role, _)| role == "Series") {
+                options.stack = Some(stack);
+            }
             let category = first(&mut b, &["Category"]);
             let value = first(&mut b, &["Y", "Values"]);
             enc.color = first(&mut b, &["Series"]);
@@ -811,7 +820,31 @@ fn import_visual(
                 enc.x = category;
                 enc.y = value;
             }
+            if horizontal && enc.x.is_some() {
+                // Shown across, as in Power BI; the category stays on x in the report.
+                options.orientation = Some(Orientation::Horizontal);
+                std::mem::swap(&mut enc.x, &mut enc.y);
+            }
             ChartType::Bar
+        }
+        Kind::Area { stack } => {
+            enc.x = first(&mut b, &["Category"]);
+            enc.y = first(&mut b, &["Y", "Values"]);
+            enc.color = first(&mut b, &["Series"]);
+            if stack != Stack::Stacked {
+                options.stack = Some(stack);
+            }
+            ChartType::Area
+        }
+        Kind::Pie { donut } => {
+            enc.x = first(&mut b, &["Category", "Series"]);
+            enc.y = first(&mut b, &["Y", "Values"]);
+            options.donut = donut;
+            ChartType::Pie
+        }
+        Kind::Card => {
+            enc.y = first(&mut b, &["Values", "Fields", "Data", "Y"]);
+            ChartType::Kpi
         }
         Kind::Line => {
             enc.x = first(&mut b, &["Category"]);
@@ -890,6 +923,7 @@ fn import_visual(
     }
     let (dimensions, measures) = (b.dims, b.measures);
     Some(Visual {
+        options,
         id: ids.claim(&title),
         title,
         dataset,

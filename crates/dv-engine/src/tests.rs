@@ -419,6 +419,7 @@ fn visual_runs_end_to_end_on_csv() {
         .unwrap();
 
     let visual = Visual {
+        options: Default::default(),
         id: "by_region".into(),
         title: "Units by region".into(),
         dataset: "sales".into(),

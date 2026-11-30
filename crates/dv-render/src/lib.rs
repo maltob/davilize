@@ -22,7 +22,7 @@ pub mod vegalite;
 pub mod xlsx;
 
 use arrow::record_batch::RecordBatch;
-use dv_core::{ChartType, Encodings, Visual};
+use dv_core::{ChartOptions, ChartType, Encodings, Visual};
 use serde_json::Value;
 
 pub use dashboard::{PlannedDashboard, dashboard_plan, dashboard_views};
@@ -56,6 +56,7 @@ pub struct Rendered {
     pub title: String,
     pub chart: ChartType,
     pub encodings: Encodings,
+    pub options: ChartOptions,
     pub table: Table,
     /// Human-readable notes, e.g. about downsampling. Shown under the chart.
     pub notes: Vec<String>,
@@ -95,6 +96,7 @@ pub fn prepare_with_cap(
         title: visual.title.clone(),
         chart: visual.chart,
         encodings: visual.encodings.clone(),
+        options: visual.options.clone(),
         table,
         notes,
         spec,

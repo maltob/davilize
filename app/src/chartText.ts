@@ -23,7 +23,7 @@ export interface ChartTable {
 }
 
 export interface SpecReading {
-  kind: "bar" | "line" | "scatter" | "heatmap" | "table" | "other";
+  kind: "bar" | "line" | "area" | "pie" | "histogram" | "kpi" | "scatter" | "heatmap" | "table" | "other";
   rows: Record<string, unknown>[];
   x?: string;
   y?: string;
@@ -50,6 +50,17 @@ export function readSpec(spec: ChartSpec): SpecReading {
     const columns = spec.repeat.column.filter((c): c is string => typeof c === "string");
     const rows = [...data].sort((a, b) => Number(a.__row ?? 0) - Number(b.__row ?? 0));
     return { kind: "table", rows, columns };
+  }
+
+  // dv-render records the chart type and its fields in `usermeta`; layered and pie specs need it.
+  const meta = isRecord(spec.usermeta) ? spec.usermeta : null;
+  if (meta && typeof meta.chart === "string") {
+    const pick = (key: string) => (typeof meta[key] === "string" ? (meta[key] as string) : undefined);
+    const kinds = ["bar", "line", "area", "pie", "histogram", "kpi", "scatter", "heatmap"] as const;
+    const kind = (kinds as readonly string[]).includes(meta.chart) ? (meta.chart as SpecReading["kind"]) : "other";
+    const [x, y, color, size] = [pick("x"), pick("y"), pick("color"), pick("size")];
+    const columns = [...new Set([x, y, color, size].filter((c): c is string => Boolean(c)))];
+    return { kind, rows: data, x, y, color, size, columns };
   }
 
   const encoding: Record<string, unknown> = isRecord(spec.encoding) ? spec.encoding : {};
@@ -130,10 +141,27 @@ function summaryText(reading: SpecReading): string {
   const { rows } = reading;
   const n = rows.length;
   switch (reading.kind) {
+    case "kpi": {
+      const value = rows[0]?.[reading.y ?? ""];
+      return `${reading.y ?? "Value"}: ${value === undefined ? "" : labelOf(value)}.`;
+    }
+    case "histogram": {
+      const range = rangeOf(rows, reading.x);
+      const spread = range ? ` Values from ${formatNumber(range[0])} to ${formatNumber(range[1])}.` : "";
+      return `Histogram of ${reading.x ?? "value"}.${spread}`;
+    }
     case "bar":
-    case "line": {
-      const kind = reading.kind === "bar" ? "Bar chart" : "Line chart";
-      const noun = reading.kind === "bar" ? count(n, "bar", "bars") : count(n, "point", "points");
+    case "line":
+    case "area":
+    case "pie": {
+      const names = { bar: "Bar chart", line: "Line chart", area: "Area chart", pie: "Pie chart" } as const;
+      const kind = names[reading.kind];
+      const noun =
+        reading.kind === "bar"
+          ? count(n, "bar", "bars")
+          : reading.kind === "pie"
+            ? count(n, "slice", "slices")
+            : count(n, "point", "points");
       const found = extremes(rows, reading.y, (row) => {
         const label = labelOf(row[reading.x ?? ""]);
         return reading.color ? `${label} (${labelOf(row[reading.color])})` : label;

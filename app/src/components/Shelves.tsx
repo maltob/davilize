@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type DragEvent, type SetStateAction } from "react";
-import type { ChartType, ColumnView, Parameter, Visual } from "../types";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
+import type { ChartOptions, ChartType, ColumnView, Parameter, Visual } from "../types";
 import {
   AGGREGATES,
+  markSlots,
+  switchChart,
   CHART_TYPES,
   aggregatesFor,
   defaultAgg,
@@ -23,6 +25,7 @@ import { FIELD_MIME, type FieldTarget } from "./DataPanel";
 import { FilterRow } from "./FilterEditor";
 import { PopoverButton } from "./Menu";
 import { ChartIcon, Icon } from "./icons";
+import { whyNot } from "../recommend";
 
 
 /** Controls are at least 24px tall and text is at least 12px. */
@@ -33,9 +36,13 @@ const control =
 export const CHART_HINTS: Record<ChartType, string> = {
   bar: "Bar: one category on Columns, one measure on Rows. Color adds a series.",
   line: "Line: one date or ordered dimension on Columns, one measure on Rows. Color adds a series.",
+  area: "Area: like Line, with the area under it filled. Color stacks one series on another.",
+  pie: "Pie: a category on Columns (one slice per value) and a measure on Rows (slice size). Best with 6 or fewer values.",
   scatter: "Scatter: one measure on Columns and one on Rows. Color and Size are optional.",
-  table: "Table: each field on Columns or Rows becomes a column, with one row per result.",
+  histogram: "Histogram: a number field on Columns, to see how its values are spread. Rows counts them.",
   heatmap: "Heatmap: a dimension on Columns, another on Rows, and a measure on Color.",
+  kpi: "KPI: one measure on Rows, shown as a single large number.",
+  table: "Table: each field on Columns or Rows becomes a column, with one row per result.",
 };
 
 /** Whether a field may be dropped on a shelf, and what the drop zone says about it. */
@@ -47,6 +54,9 @@ interface DropCheck {
 function slotCheck(chart: ChartType, slot: Slot, label: string): DropCheck {
   if (slot === "size" && chart !== "scatter") {
     return { valid: false, message: "Size is used by Scatter charts only. Choose Scatter to use it." };
+  }
+  if (slot === "color" && !markSlots(chart).includes("color")) {
+    return { valid: false, message: "This chart type has no Color. Choose Bar, Line, Area or Scatter to use it." };
   }
   return { valid: true, message: `Drop to place on ${label}.` };
 }
@@ -175,11 +185,17 @@ export function MarksCard({
   onSlotMove,
   onFieldDrop,
   onChange,
-}: ShelfProps & { parameters: Parameter[]; onChange: (patch: Partial<Visual>) => void }) {
+  recommended = [],
+}: ShelfProps & {
+  parameters: Parameter[];
+  onChange: (patch: Partial<Visual>) => void;
+  /** Chart types that suit the fields on the shelves, best first. */
+  recommended?: ChartType[];
+}) {
   // The hint says what the chart type needs; it is only worth showing while the chart is incomplete.
   const incomplete = emptyChartHint(visual.chart, slots) !== null;
   // Only the marks this chart type can use: no Size outside Scatter, no Color on a table.
-  const markKeys: Slot[] = visual.chart === "scatter" ? ["color", "size"] : visual.chart === "table" ? [] : ["color"];
+  const markKeys = markSlots(visual.chart);
   const sorted = visual.sort !== null && visual.sort !== undefined;
   const limited = visual.limit !== null && visual.limit !== undefined;
   return (
@@ -194,20 +210,36 @@ export function MarksCard({
         >
           {CHART_TYPES.map((chart) => {
             const checked = visual.chart === chart.value;
+            const type = chart.value as ChartType;
+            const suits = recommended.includes(type);
+            const cannot = whyNot(type, slots);
+            const tip = [CHART_HINTS[type], suits ? "Recommended for these fields." : null, cannot].filter(Boolean).join(" ");
             return (
               <label
                 key={chart.value}
-                title={CHART_HINTS[chart.value as ChartType]}
-                className={`flex min-h-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md border text-center text-2xs font-medium focus-within:outline-2 focus-within:outline-accent ${
-                  checked ? "border-accent bg-accent/10 text-accent" : "border-transparent text-muted hover:bg-surface-2 hover:text-text"
+                title={tip}
+                data-recommended={suits || undefined}
+                className={`relative flex min-h-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md border text-center text-2xs font-medium focus-within:outline-2 focus-within:outline-accent ${
+                  checked
+                    ? "border-accent bg-accent/10 text-accent"
+                    : `border-transparent hover:bg-surface-2 hover:text-text ${cannot ? "text-muted/50" : "text-muted"}`
                 }`}
               >
+                {suits && (
+                  <span aria-hidden="true" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" />
+                )}
+                {suits && <span className="sr-only">(recommended)</span>}
                 <input
                   type="radio"
                   name="chart-type"
                   value={chart.value}
                   checked={checked}
-                  onChange={() => onChange({ chart: chart.value as ChartType })}
+                  onChange={() => {
+                    const next = chart.value as ChartType;
+                    // Fields the new type cannot use come off; a histogram counts its field.
+                    const { encodings, dimensions, measures, sort } = switchChart(visual, next);
+                    onChange({ chart: next, encodings, dimensions, measures, sort });
+                  }}
                   className="sr-only"
                 />
                 <ChartIcon chart={chart.value as ChartType} />
@@ -237,6 +269,8 @@ export function MarksCard({
         />
       </div>
       )}
+
+      <StyleOptions visual={visual} onChange={(options) => onChange({ options })} />
 
       <details open={sorted || limited} className="group border-t border-border pt-3">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted hover:text-text [&::-webkit-details-marker]:hidden">
@@ -280,6 +314,160 @@ export function MarksCard({
         <LimitField limit={visual.limit} parameters={parameters} onChange={(limit) => onChange({ limit })} />
       </div>
       </details>
+    </div>
+  );
+}
+
+/** A row of mutually exclusive choices, like Power BI's format toggles. */
+function Segmented<T extends string>({
+  label,
+  value,
+  choices,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  choices: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span id={`seg-${label}`} className="text-xs text-muted">
+        {label}
+      </span>
+      <div role="radiogroup" aria-labelledby={`seg-${label}`} className="flex rounded-md border border-border p-0.5">
+        {choices.map((choice) => (
+          <button
+            key={choice.value}
+            type="button"
+            role="radio"
+            aria-checked={value === choice.value}
+            onClick={() => onChange(choice.value)}
+            className={`min-h-6 flex-1 rounded px-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-accent ${
+              value === choice.value ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
+            }`}
+          >
+            {choice.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="flex min-h-6 items-center gap-2 text-sm text-text">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="accent-[var(--accent)]" />
+      {label}
+    </label>
+  );
+}
+
+/**
+ * How the chart looks: only the choices its type has (bar direction and stacking, line points,
+ * donut, bins, legend). An option set back to its default is dropped, so the file stays small.
+ */
+function StyleOptions({ visual, onChange }: { visual: Visual; onChange: (options: ChartOptions) => void }) {
+  const options = visual.options ?? {};
+  const set = (patch: Partial<ChartOptions>) => {
+    const next: Record<string, unknown> = { ...options, ...patch };
+    for (const [key, value] of Object.entries(next)) {
+      if (value === undefined || value === false) delete next[key];
+    }
+    onChange(next as ChartOptions);
+  };
+  const chart = visual.chart;
+  const series = Boolean(visual.encodings.color);
+  const rows: ReactNode[] = [];
+  if (chart === "bar") {
+    rows.push(
+      <Segmented
+        key="direction"
+        label="Bars"
+        value={options.orientation ?? "vertical"}
+        choices={[
+          { value: "vertical", label: "Up" },
+          { value: "horizontal", label: "Across" },
+        ]}
+        onChange={(v) => set({ orientation: v === "vertical" ? undefined : v })}
+      />,
+    );
+  }
+  if ((chart === "bar" || chart === "area") && series) {
+    const choices: { value: NonNullable<ChartOptions["stack"]>; label: string }[] =
+      chart === "bar"
+        ? [
+            { value: "stacked", label: "Stacked" },
+            { value: "grouped", label: "Side by side" },
+            { value: "percent", label: "100%" },
+          ]
+        : [
+            { value: "stacked", label: "Stacked" },
+            { value: "percent", label: "100%" },
+          ];
+    rows.push(
+      <Segmented
+        key="stack"
+        label="Series"
+        value={options.stack ?? "stacked"}
+        choices={choices}
+        onChange={(v) => set({ stack: v === "stacked" ? undefined : v })}
+      />,
+    );
+  }
+  if (chart === "bar") {
+    rows.push(<Check key="labels" label="Show values" checked={Boolean(options.labels)} onChange={(on) => set({ labels: on })} />);
+  }
+  if (chart === "line") {
+    rows.push(
+      <Check key="points" label="Show points" checked={!options.hide_points} onChange={(on) => set({ hide_points: !on })} />,
+    );
+  }
+  if (chart === "line" || chart === "area") {
+    rows.push(<Check key="smooth" label="Smooth line" checked={Boolean(options.smooth)} onChange={(on) => set({ smooth: on })} />);
+  }
+  if (chart === "pie") {
+    rows.push(<Check key="donut" label="Donut" checked={Boolean(options.donut)} onChange={(on) => set({ donut: on })} />);
+  }
+  if (chart === "histogram") {
+    rows.push(
+      <label key="bins" className="flex flex-col gap-1 text-xs text-muted">
+        Bins
+        <input
+          type="number"
+          min={2}
+          max={200}
+          value={options.bins ?? 20}
+          onChange={(e) => {
+            const n = Number(e.target.value);
+            set({ bins: Number.isFinite(n) && n >= 2 && n !== 20 ? Math.min(200, Math.round(n)) : undefined });
+          }}
+          className={`${control} w-24`}
+        />
+      </label>,
+    );
+  }
+  if (series || chart === "pie") {
+    rows.push(
+      <Segmented
+        key="legend"
+        label="Legend"
+        value={options.legend ?? "right"}
+        choices={[
+          { value: "right", label: "Right" },
+          { value: "bottom", label: "Below" },
+          { value: "none", label: "Hidden" },
+        ]}
+        onChange={(v) => set({ legend: v === "right" ? undefined : v })}
+      />,
+    );
+  }
+  if (rows.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2 border-t border-border pt-3">
+      <h3 className="text-xs font-medium text-muted">Style</h3>
+      {rows}
     </div>
   );
 }
@@ -455,11 +643,14 @@ function FiltersShelf({
   const filters = visual.filters;
   // A filter that was just added (by a drop or by the button) opens its editor straight away.
   const [opened, setOpened] = useState<number | null>(null);
-  const count = useRef(filters.length);
+  // Counted per chart: opening another chart that has filters is not adding one.
+  const count = useRef({ id: visual.id, length: filters.length });
   useEffect(() => {
-    if (filters.length > count.current) setOpened(filters.length - 1);
-    count.current = filters.length;
-  }, [filters.length]);
+    const before = count.current;
+    if (before.id === visual.id && filters.length > before.length) setOpened(filters.length - 1);
+    else if (before.id !== visual.id) setOpened(null);
+    count.current = { id: visual.id, length: filters.length };
+  }, [visual.id, filters.length]);
   const write = (next: Visual["filters"]) => onChange({ filters: next });
   const first = columns[0];
   return (

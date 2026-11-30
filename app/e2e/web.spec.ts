@@ -358,6 +358,55 @@ test("files and reports are kept across a reload", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Kept in this browser" })).toHaveCount(0);
 });
 
+const chartType = (page: Page, chart: string) => page.locator(`label:has(input[name="chart-type"][value="${chart}"])`);
+
+test.describe("chart types, styles and suggestions", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.getByRole("button", { name: "Try the sample report" }).click();
+    await expect(page).toHaveTitle(/Sample sales - Davilize/);
+    await expect(firstChart(page)).toContainText("West");
+  });
+
+  test("a few categories by a measure recommend bars and a pie, and Try switches to it", async ({ page }) => {
+    await expect(chartType(page, "bar")).toHaveAttribute("data-recommended", "true");
+    await expect(chartType(page, "pie")).toHaveAttribute("data-recommended", "true");
+    await expect(chartType(page, "scatter")).not.toHaveAttribute("data-recommended", "true");
+    const strip = page.getByRole("group", { name: "Try another chart" });
+    await strip.getByRole("button", { name: "Pie" }).click();
+    await expect(page.locator('input[name="chart-type"][value="pie"]')).toBeChecked();
+    await expect(page.getByText("This chart couldn't be drawn.")).toHaveCount(0);
+    await expect(page.locator('[aria-label^="Pie chart"]').first()).toBeVisible();
+    await expect(strip.getByRole("button", { name: "Bar", exact: true })).toBeVisible();
+  });
+
+  test("bars can go across and stack to 100%", async ({ page }) => {
+    await page.getByRole("tab", { name: "Revenue by product and region" }).click();
+    await chartType(page, "bar").click();
+    await page.getByRole("radio", { name: "Across" }).click();
+    await page.getByRole("radio", { name: "100%" }).click();
+    await expect(firstChart(page)).toContainText("100%");
+    await expect(page.getByRole("radio", { name: "Across" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("a KPI shows one number and a histogram counts a field's values", async ({ page }) => {
+    await chartType(page, "kpi").click();
+    await expect(shelf(page, "Columns")).not.toContainText("region");
+    await expect(firstChart(page)).toContainText("2,");
+
+    await page.getByRole("tab", { name: "Units vs revenue per order" }).click();
+    await chartType(page, "histogram").click();
+    await expect(shelf(page, "Rows")).toContainText("Count of units");
+    await expect(firstChart(page)).toContainText("units (binned)");
+  });
+
+  test("an empty chart offers starting charts built from the data", async ({ page }) => {
+    await page.getByRole("button", { name: "New chart" }).click();
+    await page.getByRole("button", { name: /^Total / }).click();
+    await expect(page.locator('input[name="chart-type"][value="kpi"]')).toBeChecked();
+    await expect(shelf(page, "Rows")).toContainText("Sum of");
+  });
+});
+
 test("unsaved work comes back after a reload", async ({ page }) => {
   await choose(page, "Open data files", [example("sample.csv")], false);
   await field(page, "region").dragTo(shelf(page, "Columns"));

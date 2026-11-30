@@ -481,6 +481,80 @@ pub struct Visual {
     pub sort: Option<Sort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<Limit>,
+    /// How the chart looks: bar direction and stacking, line points, legend. Left out of
+    /// the file when every option is at its default.
+    #[serde(default, skip_serializing_if = "ChartOptions::is_default")]
+    pub options: ChartOptions,
+}
+
+/// Style choices for a chart. Each applies to some chart types and is ignored by the rest.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChartOptions {
+    /// Bar: bars go up from the x axis (default) or across from the y axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<Orientation>,
+    /// Bar and area with a Color series: stacked (default), side by side, or as shares of 100%.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<Stack>,
+    /// Bar: print each bar's value on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub labels: bool,
+    /// Line: hide the dots on each point (they are shown by default).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_points: bool,
+    /// Line and area: a smooth curve instead of straight segments.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth: bool,
+    /// Pie: a ring with a hole in the middle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub donut: bool,
+    /// Histogram: about how many bins to use (default 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bins: Option<u32>,
+    /// Where the legend goes (default right).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend: Option<LegendPosition>,
+}
+
+impl ChartOptions {
+    pub fn is_default(&self) -> bool {
+        *self == ChartOptions::default()
+    }
+
+    pub fn horizontal(&self) -> bool {
+        self.orientation == Some(Orientation::Horizontal)
+    }
+
+    pub fn stack(&self) -> Stack {
+        self.stack.unwrap_or(Stack::Stacked)
+    }
+
+    pub fn bins(&self) -> u32 {
+        self.bins.unwrap_or(20).clamp(2, 200)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Orientation {
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stack {
+    Stacked,
+    Grouped,
+    Percent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LegendPosition {
+    Right,
+    Bottom,
+    None,
 }
 
 /// A row limit: a number, or `{"param": "<name>"}` bound at refresh time.
@@ -506,6 +580,14 @@ pub enum ChartType {
     Scatter,
     Table,
     Heatmap,
+    /// A line with the area under it filled.
+    Area,
+    /// One slice per category on x, sized by the measure on y.
+    Pie,
+    /// One measure on y, shown as a single large number.
+    Kpi,
+    /// A numeric field on x grouped into bins; y is the count of rows per value.
+    Histogram,
 }
 
 /// Maps fields to visual channels. Values are field names or measure aliases.
@@ -782,6 +864,7 @@ mod tests {
                 }],
             }],
             visuals: vec![Visual {
+                options: Default::default(),
                 id: "revenue_by_region".into(),
                 title: "Revenue by region".into(),
                 dataset: "sales".into(),

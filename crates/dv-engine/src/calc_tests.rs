@@ -326,6 +326,7 @@ fn compile_uses_the_dataset_columns_including_calculated_ones() {
         .unwrap();
 
     let mut visual = Visual {
+        options: Default::default(),
         id: "v".into(),
         title: "t".into(),
         dataset: "enriched".into(),

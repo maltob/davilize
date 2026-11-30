@@ -32,6 +32,7 @@ fn engine_with_sales(dir: &Path) -> (Engine, AddedDataset) {
 
 fn revenue_by_region() -> Visual {
     Visual {
+        options: Default::default(),
         id: "revenue_by_region".into(),
         title: "Revenue by region".into(),
         dataset: "sales".into(),

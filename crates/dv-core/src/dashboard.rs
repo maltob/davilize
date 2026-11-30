@@ -134,6 +134,7 @@ mod tests {
 
     fn visual(id: &str) -> Visual {
         Visual {
+            options: Default::default(),
             id: id.into(),
             title: id.into(),
             dataset: "sales".into(),

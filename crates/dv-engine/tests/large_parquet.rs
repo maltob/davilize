@@ -30,6 +30,7 @@ fn ten_million_row_parquet_aggregation() {
     engine.register_file("big", &path).unwrap();
 
     let visual = Visual {
+        options: Default::default(),
         id: "by_category".into(),
         title: "Total value by category".into(),
         dataset: "big".into(),

@@ -286,6 +286,7 @@ fn limit_parameters_bind_to_rows() {
 fn programmatic_visual_with_between_and_aggregate_compiles_end_to_end() {
     let (_report, engine) = load("sample.dvz");
     let v = Visual {
+        options: Default::default(),
         id: "adhoc".into(),
         title: "Ad hoc".into(),
         dataset: "sales".into(),

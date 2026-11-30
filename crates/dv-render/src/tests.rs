@@ -15,6 +15,7 @@ use crate::{
 
 fn visual(id: &str, chart: ChartType, encodings: Encodings) -> Visual {
     Visual {
+        options: Default::default(),
         id: id.into(),
         title: format!("Title {id}"),
         dataset: "sales".into(),
@@ -57,6 +58,7 @@ fn regions() -> RecordBatch {
 #[test]
 fn bar_spec_matches_golden() {
     let v = Visual {
+        options: Default::default(),
         title: "Revenue by region".into(),
         ..visual(
             "revenue_by_region",
@@ -80,7 +82,8 @@ fn bar_spec_matches_golden() {
         "encoding": {
             "x": {"field": "region", "type": "nominal", "sort": null},
             "y": {"field": "total_revenue", "type": "quantitative"}
-        }
+        },
+        "usermeta": {"chart": "bar", "x": "region", "y": "total_revenue", "color": null, "size": null}
     });
     assert_eq!(rendered.spec, expected);
     assert!(rendered.notes.is_empty());
@@ -839,4 +842,154 @@ fn svg_bars_use_the_shared_palette() {
     )
     .unwrap();
     assert!(svg_text.contains(crate::style::PALETTE[0]));
+}
+
+fn sales_by_product() -> RecordBatch {
+    batch(vec![
+        (
+            "region",
+            Arc::new(StringArray::from(vec!["North", "North", "South", "South"])) as ArrayRef,
+        ),
+        (
+            "product",
+            Arc::new(StringArray::from(vec!["A", "B", "A", "B"])) as ArrayRef,
+        ),
+        (
+            "revenue",
+            Arc::new(Float64Array::from(vec![30.0, 10.0, 20.0, 20.0])) as ArrayRef,
+        ),
+    ])
+}
+
+fn with_options(mut v: Visual, options: dv_core::ChartOptions) -> Visual {
+    v.options = options;
+    v
+}
+
+#[test]
+fn horizontal_bars_swap_the_axes() {
+    let options = dv_core::ChartOptions {
+        orientation: Some(dv_core::Orientation::Horizontal),
+        ..Default::default()
+    };
+    let v = with_options(visual("h", ChartType::Bar, enc("region", "total_revenue")), options);
+    let spec = prepare(&v, &[regions()]).unwrap().spec;
+    assert_eq!(spec["encoding"]["y"]["field"], "region");
+    assert_eq!(spec["encoding"]["x"]["field"], "total_revenue");
+}
+
+#[test]
+fn bar_stacking_follows_the_option() {
+    let mut e = enc("region", "revenue");
+    e.color = Some("product".into());
+    let stacked = prepare(&visual("s", ChartType::Bar, e.clone()), &[sales_by_product()]).unwrap();
+    assert_eq!(stacked.spec["encoding"]["y"]["stack"], "zero");
+
+    let grouped = with_options(
+        visual("g", ChartType::Bar, e.clone()),
+        dv_core::ChartOptions { stack: Some(dv_core::Stack::Grouped), ..Default::default() },
+    );
+    let spec = prepare(&grouped, &[sales_by_product()]).unwrap().spec;
+    assert_eq!(spec["encoding"]["y"]["stack"], Value::Null);
+    assert_eq!(spec["encoding"]["xOffset"]["field"], "product");
+
+    let percent = with_options(
+        visual("p", ChartType::Bar, e),
+        dv_core::ChartOptions { stack: Some(dv_core::Stack::Percent), ..Default::default() },
+    );
+    let rendered = prepare(&percent, &[sales_by_product()]).unwrap();
+    assert_eq!(rendered.spec["encoding"]["y"]["stack"], "normalize");
+    // The SVG stacks too: each category's bars reach the top of the plot (100%).
+    let svg = svg::render(&rendered).unwrap();
+    assert!(svg.contains(">1<"), "{svg}");
+}
+
+#[test]
+fn bar_labels_add_a_text_layer() {
+    let v = with_options(
+        visual("l", ChartType::Bar, enc("region", "total_revenue")),
+        dv_core::ChartOptions { labels: true, ..Default::default() },
+    );
+    let spec = prepare(&v, &[regions()]).unwrap().spec;
+    assert_eq!(spec["layer"][1]["mark"]["type"], "text");
+    assert!(spec.get("mark").is_none());
+}
+
+#[test]
+fn legend_can_move_below_or_be_hidden() {
+    let v = with_options(
+        visual("b", ChartType::Line, enc("region", "total_revenue")),
+        dv_core::ChartOptions { legend: Some(dv_core::LegendPosition::None), hide_points: true, ..Default::default() },
+    );
+    let spec = prepare(&v, &[regions()]).unwrap().spec;
+    assert_eq!(spec["config"]["legend"]["disable"], true);
+    assert_eq!(spec["mark"]["point"], false);
+}
+
+#[test]
+fn area_charts_fill_under_the_line() {
+    let v = visual("a", ChartType::Area, enc("region", "total_revenue"));
+    let rendered = prepare(&v, &[regions()]).unwrap();
+    assert_eq!(rendered.spec["mark"]["type"], "area");
+    assert!(svg::render(&rendered).unwrap().contains("<polygon"));
+    assert!(crate::chart_summary(&rendered).starts_with("Area chart"));
+}
+
+#[test]
+fn pie_groups_small_slices_as_other() {
+    let names: Vec<String> = (1..=9).map(|i| format!("p{i}")).collect();
+    let values: Vec<f64> = (1..=9).map(f64::from).collect();
+    let data = batch(vec![
+        ("name", Arc::new(StringArray::from(names)) as ArrayRef),
+        ("total", Arc::new(Float64Array::from(values)) as ArrayRef),
+    ]);
+    let v = with_options(
+        visual("pie", ChartType::Pie, enc("name", "total")),
+        dv_core::ChartOptions { donut: true, ..Default::default() },
+    );
+    let rendered = prepare(&v, &[data]).unwrap();
+    assert_eq!(rendered.spec["mark"]["type"], "arc");
+    assert!(rendered.spec["mark"]["innerRadius"].is_number());
+    let svg = svg::render(&rendered).unwrap();
+    // Six slices and "Other" (1 + 2 + 3), and the donut's hole.
+    assert_eq!(svg.matches("<path").count(), 7, "{svg}");
+    assert!(svg.contains("Other (6, 13%)"), "{svg}");
+}
+
+#[test]
+fn kpi_shows_one_big_number() {
+    let data = batch(vec![("sum_revenue", Arc::new(Float64Array::from(vec![1234.5])) as ArrayRef)]);
+    let mut e = Encodings::default();
+    e.y = Some("sum_revenue".into());
+    let rendered = prepare(&visual("k", ChartType::Kpi, e), &[data]).unwrap();
+    assert_eq!(rendered.spec["layer"][0]["mark"]["type"], "text");
+    assert!(svg::render(&rendered).unwrap().contains(">1234.5<"));
+    assert_eq!(crate::chart_summary(&rendered), "sum_revenue: 1234.5.");
+}
+
+#[test]
+fn histogram_bins_values_weighted_by_their_counts() {
+    let data = batch(vec![
+        ("age", Arc::new(Int64Array::from(vec![1, 2, 9, 10])) as ArrayRef),
+        ("count_age", Arc::new(Int64Array::from(vec![5, 5, 1, 1])) as ArrayRef),
+    ]);
+    let v = with_options(
+        visual("hist", ChartType::Histogram, enc("age", "count_age")),
+        dv_core::ChartOptions { bins: Some(2), ..Default::default() },
+    );
+    let rendered = prepare(&v, &[data]).unwrap();
+    assert_eq!(rendered.spec["encoding"]["x"]["bin"]["maxbins"], 2);
+    assert_eq!(rendered.spec["encoding"]["y"]["aggregate"], "sum");
+    let svg = svg::render(&rendered).unwrap();
+    assert!(svg.contains("Number of rows"));
+    assert!(svg.matches("<rect").count() >= 3, "{svg}");
+}
+
+#[test]
+fn options_are_left_out_of_the_file_when_default() {
+    let v = visual("v", ChartType::Bar, enc("region", "total_revenue"));
+    let text = serde_json::to_string(&v).unwrap();
+    assert!(!text.contains("options"));
+    let round: Visual = serde_json::from_str(&text).unwrap();
+    assert_eq!(round.options, dv_core::ChartOptions::default());
 }

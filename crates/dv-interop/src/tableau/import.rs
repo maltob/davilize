@@ -5,9 +5,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use dv_core::{
-    Aggregate, CalculatedField, ChartType, Dashboard, DashboardItem, Dataset, DbKind, Encodings,
+    Aggregate, CalculatedField, ChartOptions, ChartType, Dashboard, DashboardItem, Dataset, DbKind, Encodings,
     FileFormat, Filter, FilterOp, FilterScope, Join, JoinKey, JoinKind, Measure, ParamType,
-    Parameter, Report, Sort, SortDirection, Source, SourceKind, Visual,
+    Orientation, Parameter, Report, Sort, SortDirection, Source, SourceKind, Visual,
 };
 use roxmltree::{Document, Node};
 use serde_json::Value;
@@ -973,6 +973,9 @@ fn import_worksheet(
         .to_ascii_lowercase();
 
     let mut encodings = Encodings::default();
+    // A pie's slices and their sizes, and a text mark's value, from the pane's channels.
+    let mut wedge: Option<String> = None;
+    let mut text: Option<String> = None;
     if let Some(enc) = pane.and_then(|p| kids(p, "encodings").next()) {
         for channel in enc.children().filter(|c| c.is_element()) {
             let Some(column) = channel.attribute("column") else {
@@ -983,6 +986,8 @@ fn import_worksheet(
                 match tag.as_str() {
                     "color" if encodings.color.is_none() => encodings.color = Some(out),
                     "size" if encodings.size.is_none() => encodings.size = Some(out),
+                    "wedge-size" if wedge.is_none() => wedge = Some(out),
+                    "text" if text.is_none() => text = Some(out),
                     _ => {}
                 }
             }
@@ -994,6 +999,9 @@ fn import_worksheet(
         "bar" | "gantt bar" => ChartType::Bar,
         "line" => ChartType::Line,
         "circle" | "shape" | "cross" => ChartType::Scatter,
+        "text" if cols.is_empty() && rows.is_empty() && text.is_some() && has_measure => {
+            ChartType::Kpi
+        }
         "text" => ChartType::Table,
         "square" => {
             if cols.is_empty() || rows.is_empty() {
@@ -1002,15 +1010,11 @@ fn import_worksheet(
                 ChartType::Heatmap
             }
         }
-        "area" => {
-            ctx.warn(format!(
-                "sheet '{name}' is an area chart, imported as a line chart"
-            ));
-            ChartType::Line
-        }
+        "area" => ChartType::Area,
+        "pie" if encodings.color.is_some() && wedge.is_some() => ChartType::Pie,
         "pie" => {
             ctx.warn(format!(
-                "sheet '{name}' is a pie chart, imported as a bar chart"
+                "sheet '{name}' is a pie chart without Color and Angle fields, imported as a bar chart"
             ));
             ChartType::Bar
         }
@@ -1035,9 +1039,23 @@ fn import_worksheet(
         }
     };
 
-    if chart != ChartType::Table {
-        encodings.x = cols.first().cloned();
-        encodings.y = rows.first().cloned();
+    let mut options = ChartOptions::default();
+    match chart {
+        ChartType::Table => {}
+        ChartType::Pie => {
+            encodings.x = encodings.color.take();
+            encodings.y = wedge;
+        }
+        ChartType::Kpi => encodings.y = text,
+        _ => {
+            encodings.x = cols.first().cloned();
+            encodings.y = rows.first().cloned();
+        }
+    }
+    // Bars measured across (a measure on Columns, a category on Rows) are horizontal bars.
+    if chart == ChartType::Bar && cols_have_measure && !rows_have_measure && !rows.is_empty() {
+        options.orientation = Some(Orientation::Horizontal);
+        std::mem::swap(&mut encodings.x, &mut encodings.y);
     }
     let chart = if chart == ChartType::Heatmap {
         if encodings.color.is_none() {
@@ -1207,6 +1225,7 @@ fn import_worksheet(
     }
 
     Some(Visual {
+        options,
         id: ids.claim(&name),
         title: name,
         dataset: ds.dataset.clone(),

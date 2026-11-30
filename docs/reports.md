@@ -96,7 +96,16 @@ The allowlist lives in `crates/dv-engine/src/calc.rs`. Change this document and 
 }
 ```
 
-- `chart`: `bar`, `line`, `scatter`, `table`, `heatmap`.
+- `chart`: `bar`, `line`, `area`, `pie`, `scatter`, `histogram`, `heatmap`, `kpi`, `table`.
+  - `pie`: the category is `x` and the slice size `y`; past 6 slices the smallest are summed as "Other".
+  - `kpi`: one measure on `y`, shown as a single number.
+  - `histogram`: a number field grouped on `x` with its row count on `y` (e.g. `count_units`); values are binned when drawn.
+- `options` (optional; left out when every option is at its default) sets how the chart looks:
+  - `orientation`: `vertical` (default) or `horizontal` (bar).
+  - `stack`: `stacked` (default), `grouped` or `percent` (bar and area with a `color` series).
+  - `labels`: `true` prints each bar's value (bar). `hide_points`: `true` drops the dots (line). `smooth`: `true` curves the line (line, area).
+  - `donut`: `true` draws a ring (pie). `bins`: about how many bins (histogram, default 20).
+  - `legend`: `right` (default), `bottom` or `none`.
 - `agg`: `sum`, `avg`, `min`, `max`, `count`, `count_distinct`. Without an alias, the output column is `<agg>_<field>`.
 - `sort.direction`: `asc` (default) or `desc`. Grouped results are tie-broken by the dimensions, so row order is stable.
 - `limit`: a number, or `{"param": "name"}`.

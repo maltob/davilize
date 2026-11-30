@@ -1,7 +1,27 @@
 // Types that mirror the JSON of dv-core (report model) and the app's Tauri commands.
 
 export type Aggregate = "sum" | "avg" | "min" | "max" | "count" | "count_distinct";
-export type ChartType = "bar" | "line" | "scatter" | "table" | "heatmap";
+export type ChartType = "bar" | "line" | "area" | "scatter" | "pie" | "histogram" | "heatmap" | "kpi" | "table";
+
+/** How a chart looks. Each option applies to some chart types; the rest ignore it. */
+export interface ChartOptions {
+  /** Bar: up from the x axis (default) or across. */
+  orientation?: "vertical" | "horizontal";
+  /** Bar and area with a Color series: stacked (default), side by side, or as shares of 100%. */
+  stack?: "stacked" | "grouped" | "percent";
+  /** Bar: each bar's value printed on it. */
+  labels?: boolean;
+  /** Line: no dot on each point. */
+  hide_points?: boolean;
+  /** Line and area: a smooth curve. */
+  smooth?: boolean;
+  /** Pie: a ring. */
+  donut?: boolean;
+  /** Histogram: about how many bins (default 20). */
+  bins?: number;
+  /** Where the legend goes (default right). */
+  legend?: "right" | "bottom" | "none";
+}
 /** Filter operators. `between` takes exactly two values: lower, then upper (inclusive). */
 export type FilterOp =
   | "eq"
@@ -65,6 +85,7 @@ export interface Visual {
   filters: Filter[];
   sort?: Sort | null;
   limit?: Limit | null;
+  options?: ChartOptions;
 }
 
 export type Source =

@@ -6,7 +6,7 @@
 //! x values (in first-seen order, so the query's sort order is kept), and a
 //! colour legend for the colour encoding. Size maps to radius for scatter points.
 
-use dv_core::ChartType;
+use dv_core::{ChartType, Stack};
 
 use crate::html::escape_html;
 use crate::table::Cell;
@@ -27,9 +27,13 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
     let (chart, kind) = match rendered.chart {
         ChartType::Bar => ("bar", ChartType::Bar),
         ChartType::Line => ("line", ChartType::Line),
+        ChartType::Area => ("area", ChartType::Area),
         ChartType::Scatter => ("scatter", ChartType::Scatter),
         ChartType::Table => return render_table(rendered),
         ChartType::Heatmap => return render_heatmap(rendered),
+        ChartType::Pie => return render_pie(rendered),
+        ChartType::Kpi => return render_kpi(rendered),
+        ChartType::Histogram => return render_histogram(rendered),
     };
     let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
     let x = required(&rendered.id, chart, "x", &channels.x)?;
@@ -104,7 +108,31 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
     }
     let series = sorted;
 
-    let (y_lo, y_hi) = domain(points.iter().map(|p| p.y), kind == ChartType::Bar);
+    // Bars with a Color series are stacked unless the chart asks for them side by side;
+    // 100% bars show each series as its share of the category's total.
+    let stack = if kind == ChartType::Bar && !series.is_empty() {
+        rendered.options.stack()
+    } else {
+        Stack::Grouped
+    };
+    let mut bases = vec![0.0; points.len()];
+    if stack != Stack::Grouped {
+        let mut totals = vec![0.0; categories.len()];
+        for p in &points {
+            totals[p.x as usize] += p.y;
+        }
+        let mut running = vec![0.0; categories.len()];
+        for (i, p) in points.iter_mut().enumerate() {
+            let c = p.x as usize;
+            if stack == Stack::Percent && totals[c] != 0.0 {
+                p.y /= totals[c];
+            }
+            bases[i] = running[c];
+            running[c] += p.y;
+        }
+    }
+    let tops: Vec<f64> = points.iter().zip(&bases).map(|(p, b)| p.y + b).collect();
+    let (y_lo, y_hi) = domain(tops.iter().copied(), matches!(kind, ChartType::Bar | ChartType::Area));
     let (y_start, y_end, y_ticks) = nice_ticks(y_lo, y_hi, 5);
     let (x_start, x_end, x_ticks) = if linear_x {
         let (lo, hi) = domain(points.iter().map(|p| p.x), false);
@@ -161,15 +189,16 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
     let series_colour = |i: usize| PALETTE[i % PALETTE.len()];
     match kind {
         ChartType::Bar => {
-            let n_series = series.len().max(1) as f64;
+            let grouped = stack == Stack::Grouped;
+            let n_series = if grouped { series.len().max(1) as f64 } else { 1.0 };
             let bar_width = band * 0.8 / n_series;
-            let baseline = y_px(0.0);
-            for p in &points {
+            for (p, base) in points.iter().zip(&bases) {
                 let cat_center = x_px(p.x);
-                let slot = p.series.unwrap_or(0) as f64;
+                let slot = if grouped { p.series.unwrap_or(0) as f64 } else { 0.0 };
                 let left = cat_center - band * 0.4 + slot * bar_width;
-                let top = y_px(p.y).min(baseline);
-                let height = (y_px(p.y) - baseline).abs();
+                let baseline = y_px(*base);
+                let top = y_px(p.y + base).min(baseline);
+                let height = (y_px(p.y + base) - baseline).abs();
                 out.push_str(&format!(
                     "<rect x=\"{left:.2}\" y=\"{top:.2}\" width=\"{:.2}\" height=\"{height:.2}\" fill=\"{}\"/>\n",
                     bar_width.max(1.0),
@@ -177,8 +206,10 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
                 ));
             }
         }
-        ChartType::Line => {
+        ChartType::Line | ChartType::Area => {
             let series_count = series.len().max(1);
+            let filled = kind == ChartType::Area;
+            let points_shown = kind == ChartType::Line && !rendered.options.hide_points;
             for s in 0..series_count {
                 let mut line: Vec<&Point> = points
                     .iter()
@@ -194,11 +225,25 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
                     .iter()
                     .map(|p| format!("{:.2},{:.2}", x_px(p.x), y_px(p.y)))
                     .collect();
+                if filled {
+                    // The area down to zero, under the line. Series overlap rather than stack here.
+                    let first = line.first().map(|p| x_px(p.x)).unwrap_or(plot.left);
+                    let last = line.last().map(|p| x_px(p.x)).unwrap_or(plot.right);
+                    let zero = y_px(0.0_f64.clamp(y_start, y_end));
+                    out.push_str(&format!(
+                        "<polygon points=\"{first:.2},{zero:.2} {} {last:.2},{zero:.2}\" fill=\"{}\" fill-opacity=\"0.35\"/>\n",
+                        coords.join(" "),
+                        series_colour(s)
+                    ));
+                }
                 out.push_str(&format!(
                     "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2\"/>\n",
                     coords.join(" "),
                     series_colour(s)
                 ));
+                if !points_shown {
+                    continue;
+                }
                 for p in &line {
                     out.push_str(&format!(
                         "<circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"3\" fill=\"{}\"/>\n",
@@ -312,6 +357,188 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
         ));
     }
     out.push_str("</svg>\n");
+    Ok(out)
+}
+
+/// The SVG document's opening, white background and title.
+fn open_svg(title: &str) -> String {
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{WIDTH}\" height=\"{HEIGHT}\" viewBox=\"0 0 {WIDTH} {HEIGHT}\" font-family=\"sans-serif\">\n\
+         <rect x=\"0\" y=\"0\" width=\"{WIDTH}\" height=\"{HEIGHT}\" fill=\"#ffffff\"/>\n\
+         <text x=\"{LEFT}\" y=\"32\" font-size=\"18\" font-weight=\"bold\" fill=\"#1f2933\">{}</text>\n",
+        escape_html(title)
+    )
+}
+
+/// A pie or donut: the largest [`crate::vegalite::PIE_SLICES`] categories, the rest added up
+/// as "Other", with a legend.
+fn render_pie(rendered: &Rendered) -> Result<String, RenderError> {
+    let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
+    let x = required(&rendered.id, "pie", "x", &channels.x)?;
+    let y = required(&rendered.id, "pie", "y", &channels.y)?;
+    let table = &rendered.table;
+    let (xi, yi) = (table.column_index(&x.name), table.column_index(&y.name));
+    let mut values: Vec<(String, f64)> = table
+        .rows
+        .iter()
+        .filter_map(|row| number(get(row, yi)).filter(|v| *v > 0.0).map(|v| (label(get(row, xi)), v)))
+        .collect();
+    values.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let keep = crate::vegalite::PIE_SLICES;
+    if values.len() > keep {
+        let other: f64 = values[keep..].iter().map(|v| v.1).sum();
+        values.truncate(keep);
+        values.push(("Other".into(), other));
+    }
+    let total: f64 = values.iter().map(|v| v.1).sum();
+
+    let mut out = open_svg(&rendered.title);
+    let (cx, cy, r) = (LEFT + 170.0, TOP + 190.0, 170.0);
+    let inner = if rendered.options.donut { r / 2.0 } else { 0.0 };
+    let mut angle = -std::f64::consts::FRAC_PI_2;
+    for (i, (_, v)) in values.iter().enumerate() {
+        let sweep = if total > 0.0 { v / total * std::f64::consts::TAU } else { 0.0 };
+        let colour = PALETTE[i % PALETTE.len()];
+        if sweep >= std::f64::consts::TAU - 1e-9 {
+            out.push_str(&format!("<circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{r:.2}\" fill=\"{colour}\"/>\n"));
+        } else {
+            let end = angle + sweep;
+            let large = if sweep > std::f64::consts::PI { 1 } else { 0 };
+            let (x1, y1) = (cx + r * angle.cos(), cy + r * angle.sin());
+            let (x2, y2) = (cx + r * end.cos(), cy + r * end.sin());
+            out.push_str(&format!(
+                "<path d=\"M{cx:.2},{cy:.2} L{x1:.2},{y1:.2} A{r:.2},{r:.2} 0 {large} 1 {x2:.2},{y2:.2} Z\" fill=\"{colour}\" stroke=\"#ffffff\"/>\n"
+            ));
+        }
+        angle += sweep;
+    }
+    if inner > 0.0 {
+        out.push_str(&format!("<circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{inner:.2}\" fill=\"#ffffff\"/>\n"));
+    }
+    let lx = cx + r + 60.0;
+    for (i, (name, v)) in values.iter().enumerate() {
+        let ly = TOP + 20.0 + i as f64 * 22.0;
+        let share = if total > 0.0 { v / total * 100.0 } else { 0.0 };
+        out.push_str(&format!(
+            "<rect x=\"{lx:.2}\" y=\"{ly:.2}\" width=\"12\" height=\"12\" fill=\"{}\"/>\n\
+             <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" fill=\"#1f2933\">{} ({}, {:.0}%)</text>\n",
+            PALETTE[i % PALETTE.len()],
+            lx + 18.0,
+            ly + 10.0,
+            escape_html(name),
+            fmt_num(*v),
+            share
+        ));
+    }
+    out.push_str("</svg>\n");
+    Ok(out)
+}
+
+/// A KPI card: the first row's value of the measure on y, large, with its name under it.
+fn render_kpi(rendered: &Rendered) -> Result<String, RenderError> {
+    let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
+    let y = required(&rendered.id, "KPI", "y", &channels.y)?;
+    let table = &rendered.table;
+    let yi = table.column_index(&y.name);
+    let value = table
+        .rows
+        .first()
+        .map(|row| match number(get(row, yi)) {
+            Some(v) => fmt_num(v),
+            None => label(get(row, yi)),
+        })
+        .unwrap_or_default();
+    let mut out = open_svg(&rendered.title);
+    out.push_str(&format!(
+        "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"72\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n\
+         <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"16\" text-anchor=\"middle\" fill=\"#616e7c\">{}</text>\n</svg>\n",
+        WIDTH / 2.0,
+        HEIGHT / 2.0 + 10.0,
+        escape_html(&value),
+        WIDTH / 2.0,
+        HEIGHT / 2.0 + 50.0,
+        escape_html(&y.name)
+    ));
+    Ok(out)
+}
+
+/// A histogram: the values on x (each with its row count on y) put into about
+/// `options.bins` equal-width bins.
+fn render_histogram(rendered: &Rendered) -> Result<String, RenderError> {
+    let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
+    let x = required(&rendered.id, "histogram", "x", &channels.x)?;
+    let y = required(&rendered.id, "histogram", "y", &channels.y)?;
+    let table = &rendered.table;
+    let (xi, yi) = (table.column_index(&x.name), table.column_index(&y.name));
+    let values: Vec<(f64, f64)> = table
+        .rows
+        .iter()
+        .filter_map(|row| Some((number(get(row, xi))?, number(get(row, yi)).unwrap_or(1.0))))
+        .collect();
+    let (lo, hi) = domain(values.iter().map(|v| v.0), false);
+    let (x_start, x_end, x_ticks) = nice_ticks(lo, hi, rendered.options.bins() as usize);
+    let bins = x_ticks.len().saturating_sub(1).max(1);
+    let width = (x_end - x_start) / bins as f64;
+    let mut counts = vec![0.0; bins];
+    for (v, n) in &values {
+        let i = (((v - x_start) / width).floor() as usize).min(bins - 1);
+        counts[i] += n;
+    }
+    let (y_start, y_end, y_ticks) = nice_ticks(0.0, counts.iter().copied().fold(1.0, f64::max), 5);
+    let plot = Plot {
+        left: LEFT,
+        right: WIDTH - 40.0,
+        top: TOP,
+        bottom: HEIGHT - BOTTOM,
+    };
+    let x_px = |v: f64| plot.left + (v - x_start) / (x_end - x_start) * (plot.right - plot.left);
+    let y_px = |v: f64| plot.bottom - (v - y_start) / (y_end - y_start) * (plot.bottom - plot.top);
+    let mut out = open_svg(&rendered.title);
+    for tick in &y_ticks {
+        let py = y_px(*tick);
+        out.push_str(&format!(
+            "<line x1=\"{:.2}\" y1=\"{py:.2}\" x2=\"{:.2}\" y2=\"{py:.2}\" stroke=\"#e4e7eb\"/>\n\
+             <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"end\" fill=\"#616e7c\">{}</text>\n",
+            plot.left,
+            plot.right,
+            plot.left - 8.0,
+            py + 4.0,
+            fmt_num(*tick)
+        ));
+    }
+    for (i, count) in counts.iter().enumerate() {
+        let left = x_px(x_start + i as f64 * width);
+        let right = x_px(x_start + (i + 1) as f64 * width);
+        out.push_str(&format!(
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\"/>\n",
+            left + 0.5,
+            y_px(*count),
+            (right - left - 1.0).max(0.5),
+            plot.bottom - y_px(*count),
+            PALETTE[0]
+        ));
+    }
+    for tick in &x_ticks {
+        out.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">{}</text>\n",
+            x_px(*tick),
+            plot.bottom + 18.0,
+            fmt_num(*tick)
+        ));
+    }
+    out.push_str(&format!(
+        "<line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#9aa5b1\"/>\n\
+         <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n\
+         <text transform=\"translate(18,{:.2}) rotate(-90)\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">Number of rows</text>\n</svg>\n",
+        plot.left,
+        plot.bottom,
+        plot.right,
+        plot.bottom,
+        (plot.left + plot.right) / 2.0,
+        HEIGHT - 30.0,
+        escape_html(&x.name),
+        (plot.top + plot.bottom) / 2.0
+    ));
     Ok(out)
 }
 

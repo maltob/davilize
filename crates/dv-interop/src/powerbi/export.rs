@@ -6,7 +6,7 @@ use std::path::Path;
 
 use dv_core::{
     ChartType, Dashboard, Dataset, FileFormat, FilterScope, Measure, Report, SortDirection,
-    SourceKind, Visual,
+    SourceKind, Stack, Visual,
 };
 use serde_json::{Value, json};
 
@@ -322,12 +322,22 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
     };
 
     let visual_type = match visual.chart {
-        ChartType::Bar | ChartType::Line => {
-            let horizontal = visual.chart == ChartType::Bar
+        ChartType::Bar | ChartType::Line | ChartType::Area | ChartType::Histogram => {
+            // Bars measured along x (a measure on Columns) are drawn across, as are bars the
+            // chart's options turn sideways.
+            let measure_across = visual.chart == ChartType::Bar
                 && is_measure(&enc.x)
                 && enc.y.is_some()
                 && !is_measure(&enc.y);
-            let (category, value) = if horizontal {
+            let horizontal = measure_across
+                || (visual.chart == ChartType::Bar && visual.options.horizontal());
+            if visual.chart == ChartType::Histogram {
+                b.warn(format!(
+                    "histogram '{}' became a column chart of counts per value; Power BI bins a field with New group",
+                    visual.id
+                ));
+            }
+            let (category, value) = if measure_across {
                 (enc.y.clone(), enc.x.clone())
             } else {
                 (
@@ -368,11 +378,28 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
                 }
                 put(b, "Y", &Some(m.output_name()), &mut roles, &mut used);
             }
-            match (visual.chart, horizontal) {
-                (ChartType::Line, _) => "lineChart",
-                (_, true) => "clusteredBarChart",
-                _ => "clusteredColumnChart",
+            let series = roles.iter().any(|(r, _)| r == "Series");
+            let stack = if series { visual.options.stack() } else { Stack::Grouped };
+            match (visual.chart, horizontal, stack) {
+                (ChartType::Line, _, _) => "lineChart",
+                (ChartType::Area, _, Stack::Percent) => "hundredPercentStackedAreaChart",
+                (ChartType::Area, _, _) => "stackedAreaChart",
+                (_, true, Stack::Stacked) => "stackedBarChart",
+                (_, true, Stack::Percent) => "hundredPercentStackedBarChart",
+                (_, true, Stack::Grouped) => "clusteredBarChart",
+                (_, false, Stack::Stacked) => "stackedColumnChart",
+                (_, false, Stack::Percent) => "hundredPercentStackedColumnChart",
+                (_, false, Stack::Grouped) => "clusteredColumnChart",
             }
+        }
+        ChartType::Pie => {
+            put(b, "Category", &enc.x, &mut roles, &mut used);
+            put(b, "Y", &enc.y, &mut roles, &mut used);
+            if visual.options.donut { "donutChart" } else { "pieChart" }
+        }
+        ChartType::Kpi => {
+            put(b, "Values", &enc.y, &mut roles, &mut used);
+            "card"
         }
         ChartType::Scatter => {
             put(b, "X", &enc.x, &mut roles, &mut used);

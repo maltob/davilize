@@ -18,7 +18,9 @@ import { Welcome } from "./components/Welcome";
 import { ParameterValuesBar } from "./components/Parameters";
 import { Icon } from "./components/icons";
 import { MenuButton } from "./components/Menu";
-import { CrowdedNote, StartChart } from "./components/CanvasHelp";
+import { CrowdedNote, StartChart, TryCharts, applyRecommendation } from "./components/CanvasHelp";
+import { readSpec } from "./chartText";
+import { recommendCharts, type Recommendation } from "./recommend";
 import { AxisShelves, MarksCard, ShelvesHint } from "./components/Shelves";
 import { canRedo, canUndo, createHistory, push, redo, redoLabel, replace, undo, undoLabel, type History } from "./history";
 import { useDatasetTable, useRender } from "./hooks";
@@ -40,6 +42,7 @@ import {
   expectedKind,
   pillFor,
   smartSlot,
+  switchChart,
   removeDataset,
   replaceDashboard,
   replaceDataset,
@@ -220,6 +223,13 @@ export default function App() {
   const table = useDatasetTable(dataOpen ? activeDataset : null, bottomTab);
 
   const savedVisual = draft ? report.visuals.find((v) => v.id === draft.id) : undefined;
+  // How many values the field on Columns has in the drawn chart, for choosing between bars and a pie.
+  const xField = draft?.encodings.x ?? null;
+  const categories = useMemo(() => {
+    if (!render.result || !xField) return undefined;
+    return new Set(readSpec(render.result.spec).rows.map((row) => String(row[xField]))).size;
+  }, [render.result, xField]);
+  const recommendations = useMemo(() => recommendCharts(slots, columns, categories), [slots, columns, categories]);
   // The parameters the chart being edited reads (in a filter value or its row limit), shown above the chart.
   const usedParameters = useMemo(() => {
     if (!draft) return [];
@@ -612,6 +622,11 @@ export default function App() {
     e.preventDefault();
     next.select();
     tabRefs.current[next.key]?.focus();
+  }
+
+  /** Switches the chart to a recommended type and look; the shelves adapt as a gallery pick does. */
+  function pickRecommendation(rec: Recommendation) {
+    updateDraft((v) => switchChart(v, rec.chart, applyRecommendation(v, rec).options));
   }
 
   /** Starts a blank chart on the dataset in use. */
@@ -1074,6 +1089,7 @@ export default function App() {
                         onSlotMove={moveSlot}
                         onFieldDrop={addField}
                         onChange={(patch) => updateDraft((v) => ({ ...v, ...patch }))}
+                        recommended={recommendations.map((r) => r.chart)}
                       />
                     </section>
                   </aside>
@@ -1204,8 +1220,7 @@ export default function App() {
                       {!render.result && !render.error && !render.loading && !hasFields(draft) && (
                         <StartChart
                           columns={columns}
-                          chart={draft.chart}
-                          onPick={(x, y) => updateDraft((v) => applySlots(v, { ...slotsFromVisual(v), x, y }))}
+                          onPick={(idea) => updateDraft((v) => ({ ...applySlots(v, idea.slots), chart: idea.chart }))}
                         />
                       )}
                       {!render.result && !render.error && !render.loading && hasFields(draft) && (
@@ -1231,6 +1246,7 @@ export default function App() {
                             }}
                           />
                           <ChartView spec={render.result.spec} label={render.result.title} showTable={builderTable} />
+                          <TryCharts visual={draft} recommendations={recommendations} onPick={pickRecommendation} />
                           {render.result.notes.map((note) => (
                             <p key={note} className="text-xs text-muted">
                               {note}

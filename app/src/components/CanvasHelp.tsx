@@ -1,31 +1,16 @@
-import type { ChartType, ColumnView, Visual } from "../types";
-import { pillFor, pillLabel, type Pill } from "../model";
-import { Icon } from "./icons";
+import type { ChartOptions, ChartType, ColumnView, Visual } from "../types";
+import { suggestCharts, type Recommendation, type StarterChart } from "../recommend";
+import { ChartIcon, Icon } from "./icons";
 
 /** More categories than this on Columns make bars and labels too thin to read. */
 export const CROWDED = 50;
 
 /**
  * The empty chart: what to do, and a few starting charts built from the dataset's own fields
- * (a measure, or a row count, by each of the first few dimensions), like Tableau's Show Me.
+ * (a measure over a date, by a category, as a total, against another), like Tableau's Show Me.
  */
-export function StartChart({
-  columns,
-  chart,
-  onPick,
-}: {
-  columns: ColumnView[];
-  chart: ChartType;
-  onPick: (x: Pill, y: Pill) => void;
-}) {
-  const dimensions = columns.filter((c) => c.role === "dimension" && (c.family === "text" || c.family === "date"));
-  const measure = columns.find((c) => c.role === "measure");
-  const ideas = dimensions.slice(0, 3).map((d) => {
-    const x = pillFor(d, "x", chart);
-    const y: Pill = measure ? pillFor(measure, "y", chart) : { field: d.name, kind: "measure", agg: "count" };
-    const label = measure ? `${pillLabel(y)} by ${d.name}` : `Number of rows by ${d.name}`;
-    return { x, y, label };
-  });
+export function StartChart({ columns, onPick }: { columns: ColumnView[]; onPick: (idea: StarterChart) => void }) {
+  const ideas = suggestCharts(columns);
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 py-10 text-center">
       <Icon name="chart" size={28} className="text-muted" />
@@ -43,9 +28,12 @@ export function StartChart({
               <button
                 key={idea.label}
                 type="button"
-                onClick={() => onPick(idea.x, idea.y)}
-                className="min-h-8 rounded-md border border-border bg-surface px-3 text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+                onClick={() => onPick(idea)}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
               >
+                <span className="text-muted [&_svg]:m-0">
+                  <ChartIcon chart={idea.chart} />
+                </span>
                 {idea.label}
               </button>
             ))}
@@ -54,6 +42,56 @@ export function StartChart({
       )}
     </div>
   );
+}
+
+/**
+ * Other ways to show the same fields, one click each, like Tableau's Show Me: "Try: Pie ·
+ * Bars across". The current chart is left out; undo takes a switch back.
+ */
+export function TryCharts({
+  visual,
+  recommendations,
+  onPick,
+}: {
+  visual: Visual;
+  recommendations: Recommendation[];
+  onPick: (rec: Recommendation) => void;
+}) {
+  const current = visual.options ?? {};
+  const others = recommendations
+    .filter((r) => !(r.chart === visual.chart && sameStyle(r.chart, r.options, current)))
+    .slice(0, 3);
+  if (others.length === 0) return null;
+  return (
+    <div role="group" aria-label="Try another chart" className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+      <span>Try:</span>
+      {others.map((rec) => (
+        <button
+          key={rec.label}
+          type="button"
+          onClick={() => onPick(rec)}
+          className="inline-flex min-h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 font-medium text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent [&_svg]:m-0"
+        >
+          <ChartIcon chart={rec.chart} />
+          {rec.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Whether the chart already has a recommendation's look: bar direction, and stacking on bars and areas. */
+function sameStyle(chart: ChartType, wanted: ChartOptions | undefined, current: ChartOptions): boolean {
+  const direction = chart !== "bar" || (wanted?.orientation ?? "vertical") === (current.orientation ?? "vertical");
+  const stacking =
+    (chart !== "bar" && chart !== "area") || (wanted?.stack ?? "stacked") === (current.stack ?? "stacked");
+  return direction && stacking;
+}
+
+/** The shelves and options after picking a recommendation: its direction and stacking, the rest kept. */
+export function applyRecommendation(visual: Visual, rec: Recommendation): { options: ChartOptions } {
+  const { orientation: _o, stack: _s, ...rest } = visual.options ?? {};
+  return { options: { ...rest, ...rec.options } };
 }
 
 /**
@@ -72,7 +110,7 @@ export function CrowdedNote({
   onFilter: () => void;
 }) {
   const field = visual.encodings.x;
-  if (!field || (visual.chart !== "bar" && visual.chart !== "line") || rows <= CROWDED || visual.limit) return null;
+  if (!field || !["bar", "line", "area"].includes(visual.chart) || rows <= CROWDED || visual.limit) return null;
   const action =
     "min-h-7 rounded-md border border-border bg-surface px-2 text-xs font-medium text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent";
   return (

@@ -17,6 +17,10 @@ pub fn chart_summary(rendered: &Rendered) -> String {
     let text = match rendered.chart {
         ChartType::Bar => categorical(rendered, "Bar chart", "bar", "bars"),
         ChartType::Line => categorical(rendered, "Line chart", "point", "points"),
+        ChartType::Area => categorical(rendered, "Area chart", "point", "points"),
+        ChartType::Pie => categorical(rendered, "Pie chart", "slice", "slices"),
+        ChartType::Histogram => histogram(rendered),
+        ChartType::Kpi => kpi(rendered),
         ChartType::Scatter => scatter(rendered),
         ChartType::Heatmap => heatmap(rendered),
         ChartType::Table => table(rendered),
@@ -94,6 +98,26 @@ fn heatmap(rendered: &Rendered) -> String {
     });
     push_extremes(&mut out, found);
     out
+}
+
+fn histogram(rendered: &Rendered) -> String {
+    let table = &rendered.table;
+    let enc = &rendered.encodings;
+    let x_name = name_or(&enc.x, "value");
+    let mut out = format!("Histogram of {x_name}.");
+    if let Some((lo, hi)) = range(table, column(table, enc.x.as_deref())) {
+        out.push_str(&format!(" Values from {} to {}.", fmt_number(lo), fmt_number(hi)));
+    }
+    out
+}
+
+fn kpi(rendered: &Rendered) -> String {
+    let table = &rendered.table;
+    let enc = &rendered.encodings;
+    let value = column(table, enc.y.as_deref())
+        .and_then(|i| table.rows.first().map(|row| cell_text(row.get(i))))
+        .unwrap_or_default();
+    format!("{}: {value}.", name_or(&enc.y, "Value"))
 }
 
 fn table(rendered: &Rendered) -> String {

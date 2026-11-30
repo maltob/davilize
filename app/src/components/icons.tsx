@@ -145,6 +145,33 @@ const CHART_PATHS: Record<ChartType, ReactNode> = {
       fillRule="evenodd"
     />
   ),
+  area: (
+    <>
+      <path d="M3 20V14l5-5 4 3 9-8v16z" opacity=".45" />
+      <path d="M3 14l5-5 4 3 9-8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
+  pie: (
+    <>
+      <path d="M11 3.05A9 9 0 1020.95 13H11z" opacity=".55" />
+      <path d="M13 3.05V11h7.95A9 9 0 0013 3.05z" />
+    </>
+  ),
+  histogram: (
+    <>
+      <rect x="2" y="14" width="4" height="7" />
+      <rect x="6" y="8" width="4" height="13" opacity=".8" />
+      <rect x="10" y="4" width="4" height="17" />
+      <rect x="14" y="9" width="4" height="12" opacity=".8" />
+      <rect x="18" y="15" width="4" height="6" />
+    </>
+  ),
+  kpi: (
+    <>
+      <rect x="2" y="5" width="20" height="14" rx="2" fill="none" stroke="currentColor" strokeWidth="1.75" />
+      <path d="M6 15V9l2 3 2-3v6M13 9h3a2 2 0 010 4h-3v2M13 9v4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
   heatmap: (
     <>
       <rect x="3" y="3" width="8" height="8" rx="1" opacity=".35" />

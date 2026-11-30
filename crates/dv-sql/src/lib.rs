@@ -541,6 +541,7 @@ mod tests {
 
     fn base(chart: ChartType) -> Visual {
         Visual {
+            options: Default::default(),
             id: "v".into(),
             title: "t".into(),
             dataset: "sales".into(),

@@ -107,7 +107,10 @@ export function ChartView({
   return (
     <div className="flex flex-col gap-2">
       {drawn ? (
-        <div ref={host} role="img" aria-label={summary} className="chart-host w-full overflow-x-auto" />
+        // The summary goes on a wrapper: vega-embed replaces the role and label of the element it draws in.
+        <div role="img" aria-label={summary} className="w-full">
+          <div ref={host} aria-hidden="true" className="chart-host w-full overflow-x-auto" />
+        </div>
       ) : (
         <DataTable spec={spec} caption={label} />
       )}

@@ -53,10 +53,46 @@ export const AGGREGATES: { value: PillAgg; label: string }[] = [
 export const CHART_TYPES: { value: Visual["chart"]; label: string }[] = [
   { value: "bar", label: "Bar" },
   { value: "line", label: "Line" },
+  { value: "area", label: "Area" },
+  { value: "pie", label: "Pie" },
   { value: "scatter", label: "Scatter" },
-  { value: "table", label: "Table" },
+  { value: "histogram", label: "Histogram" },
   { value: "heatmap", label: "Heatmap" },
+  { value: "kpi", label: "KPI" },
+  { value: "table", label: "Table" },
 ];
+
+/** The shelves under Marks for each chart type: Color for series, Size for scatter points. */
+export function markSlots(chart: Visual["chart"]): Slot[] {
+  switch (chart) {
+    case "scatter":
+      return ["color", "size"];
+    case "bar":
+    case "line":
+    case "area":
+    case "heatmap":
+      return ["color"];
+    default:
+      return [];
+  }
+}
+
+/**
+ * The shelves after switching chart type, so the new chart can draw what was there:
+ * a histogram counts the rows per value of one field, a KPI shows one measure, and a pie
+ * has no series. Fields the new type cannot use are taken off.
+ */
+export function slotsForChart(chart: Visual["chart"], slots: Slots): Slots {
+  const marks = markSlots(chart);
+  const kept: Slots = { ...slots, color: marks.includes("color") ? slots.color : null, size: marks.includes("size") ? slots.size : null };
+  if (chart === "kpi") return { ...kept, x: null, y: slots.y ?? (slots.x?.kind === "measure" ? slots.x : null) };
+  if (chart === "histogram") {
+    const field = slots.x?.field ?? slots.y?.field;
+    if (!field) return kept;
+    return { x: { field, kind: "dimension", agg: "sum" }, y: { field, kind: "measure", agg: "count" }, color: null, size: null };
+  }
+  return kept;
+}
 
 /** How many values an operator takes: none, one, exactly two (lower, upper), or a list. */
 export type ValueSlots = "none" | "one" | "two" | "list";
@@ -136,6 +172,21 @@ export function slotsFromVisual(visual: Visual): Slots {
   return slots;
 }
 
+/**
+ * The visual as another chart type. The shelves are only rewritten when the new type cannot use
+ * them as they are (so names given to measures are kept), and a sort that no longer names one of
+ * the chart's fields is dropped.
+ */
+export function switchChart(visual: Visual, chart: Visual["chart"], options = visual.options): Visual {
+  const slots = slotsFromVisual(visual);
+  const adapted = slotsForChart(chart, slots);
+  const changed = JSON.stringify(adapted) !== JSON.stringify(slots);
+  const next: Visual = { ...(changed ? applySlots(visual, adapted) : visual), chart, options };
+  if (next.sort && !outputNames(next).includes(next.sort.by)) next.sort = null;
+  if (!next.options || Object.keys(next.options).length === 0) delete next.options;
+  return next;
+}
+
 /** Writes the shelves into a visual's encodings, dimensions and measures. Other fields are kept. */
 export function applySlots(visual: Visual, slots: Slots): Visual {
   const encodings: Visual["encodings"] = {};
@@ -169,8 +220,21 @@ export function emptyChartHint(chart: ChartType, slots: Partial<Record<Slot, unk
   switch (chart) {
     case "bar":
     case "line":
+    case "area":
       if (!slots.y) return "Add a measure to Rows to draw this chart.";
       if (!slots.x) return "Add a field to Columns to draw this chart.";
+      return null;
+    case "pie":
+      if (!slots.x) return "Add a category to Columns: each value becomes a slice.";
+      if (!slots.y) return "Add a measure to Rows to size the slices.";
+      return null;
+    case "kpi":
+      if (!slots.y) return "Add a measure to Rows to show it as one number.";
+      if (slots.x) return "Take the field off Columns: a KPI shows one number, not one per value.";
+      return null;
+    case "histogram":
+      if (!slots.x) return "Add a number field to Columns to see how its values are spread.";
+      if (!slots.y) return "Add a count of the field to Rows.";
       return null;
     case "scatter":
       if (!slots.y) return "Add a measure to Rows to draw this chart.";
@@ -238,6 +302,10 @@ export function expectedKind(chart: Visual["chart"], slot: Slot): Pill["kind"] |
   switch (chart) {
     case "bar":
     case "line":
+    case "area":
+    case "pie":
+    case "kpi":
+    case "histogram":
       return slot === "x" || slot === "color" ? "dimension" : "measure";
     case "scatter":
       return slot === "color" ? "dimension" : "measure";
@@ -270,7 +338,8 @@ export function smartSlot(chart: Visual["chart"], column: ColumnView, slots: Slo
   const wantsMeasure = column.family === "number" && column.role === "measure";
   const want: Pill["kind"] = wantsMeasure ? "measure" : "dimension";
   const order: Slot[] = wantsMeasure ? ["y", "x", "size", "color"] : ["x", "y", "color", "size"];
-  const usable = order.filter((slot) => slot !== "size" || chart === "scatter");
+  const marks = markSlots(chart);
+  const usable = order.filter((slot) => slot === "x" || slot === "y" || marks.includes(slot));
   const kindOf = (slot: Slot) => expectedKind(chart, slot) ?? want;
   return (
     usable.find((slot) => !slots[slot] && kindOf(slot) === want) ??

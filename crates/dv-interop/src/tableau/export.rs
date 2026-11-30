@@ -482,10 +482,20 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
     };
 
     let table_chart = visual.chart == ChartType::Table;
+    // A pie and a KPI card have empty shelves in Tableau: the fields are on Color and Angle,
+    // or on Text.
+    let shelfless = matches!(visual.chart, ChartType::Pie | ChartType::Kpi);
     let (cols, rows): (Vec<Entry>, Vec<Entry>) = if table_chart {
         (
             Vec::new(),
             visual.dimensions.iter().map(|d| dim_entry(d)).collect(),
+        )
+    } else if shelfless {
+        (Vec::new(), Vec::new())
+    } else if visual.chart == ChartType::Bar && visual.options.horizontal() {
+        (
+            visual.encodings.y.iter().map(|n| entry_for(n)).collect(),
+            visual.encodings.x.iter().map(|n| entry_for(n)).collect(),
         )
     } else {
         (
@@ -499,10 +509,12 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
         add_dep(e, &mut deps);
         covered.insert(e.instance.clone());
     }
-    for (tag, name) in [
-        ("color", &visual.encodings.color),
-        ("size", &visual.encodings.size),
-    ] {
+    let (color, size, wedge, text) = match visual.chart {
+        ChartType::Pie => (&visual.encodings.x, &None, &visual.encodings.y, &None),
+        ChartType::Kpi => (&None, &None, &None, &visual.encodings.y),
+        _ => (&visual.encodings.color, &visual.encodings.size, &None, &None),
+    };
+    for (tag, name) in [("color", color), ("size", size), ("wedge-size", wedge), ("text", text)] {
         if let Some(name) = name {
             let e = entry_for(name);
             add_dep(&e, &mut deps);
@@ -538,10 +550,12 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
     }
 
     let mark = match visual.chart {
-        ChartType::Bar => "Bar",
+        ChartType::Bar | ChartType::Histogram => "Bar",
         ChartType::Line => "Line",
+        ChartType::Area => "Area",
+        ChartType::Pie => "Pie",
         ChartType::Scatter => "Circle",
-        ChartType::Table => "Text",
+        ChartType::Table | ChartType::Kpi => "Text",
         ChartType::Heatmap => "Square",
     };
 

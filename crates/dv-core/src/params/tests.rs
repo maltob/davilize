@@ -233,6 +233,7 @@ fn param_refs_must_have_exactly_one_string_key() {
 
 fn visual_with_param_filter_and_limit() -> Visual {
     Visual {
+        options: Default::default(),
         id: "v".into(),
         title: "t".into(),
         dataset: "sales".into(),
