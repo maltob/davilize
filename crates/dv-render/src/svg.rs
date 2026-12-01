@@ -38,6 +38,10 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
         ChartType::Pie => return render_pie(rendered),
         ChartType::Kpi => return render_kpi(rendered),
         ChartType::Histogram => return render_histogram(rendered),
+        ChartType::Combo => return render_combo(rendered),
+        ChartType::Boxplot => return render_boxplot(rendered),
+        ChartType::Treemap => return render_treemap(rendered),
+        ChartType::Waterfall => return render_waterfall(rendered),
     };
     let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
     let x = required(&rendered.id, chart, "x", &channels.x)?;
@@ -499,6 +503,9 @@ fn render_pie(rendered: &Rendered) -> Result<String, RenderError> {
 fn render_kpi(rendered: &Rendered) -> Result<String, RenderError> {
     let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
     let y = required(&rendered.id, "KPI", "y", &channels.y)?;
+    if rendered.options.gauge {
+        return Ok(render_gauge(rendered, &y.name));
+    }
     let table = &rendered.table;
     let yi = table.column_index(&y.name);
     let value = table
@@ -601,6 +608,330 @@ fn render_histogram(rendered: &Rendered) -> Result<String, RenderError> {
         (plot.top + plot.bottom) / 2.0
     ));
     Ok(out)
+}
+
+/// The plot area of a chart with categories along the bottom and values up the side.
+fn category_plot(right_axis: bool) -> Plot {
+    Plot {
+        left: LEFT,
+        right: WIDTH - if right_axis { 100.0 } else { 40.0 },
+        top: TOP,
+        bottom: HEIGHT - BOTTOM,
+    }
+}
+
+/// The centre of category `i` of `n` along the bottom of `plot`, and the width of its band.
+fn category_band(plot: &Plot, n: usize, i: usize) -> (f64, f64) {
+    let band = (plot.right - plot.left) / n.max(1) as f64;
+    (plot.left + (i as f64 + 0.5) * band, band)
+}
+
+/// Gridlines and value labels on the left, the category names along the bottom, both axis
+/// lines and both axis titles.
+fn category_frame(
+    out: &mut String,
+    plot: &Plot,
+    categories: &[String],
+    ticks: &[f64],
+    y_px: &dyn Fn(f64) -> f64,
+    x_name: &str,
+    y_name: &str,
+) {
+    for tick in ticks {
+        let py = y_px(*tick);
+        out.push_str(&format!(
+            "<line x1=\"{:.2}\" y1=\"{py:.2}\" x2=\"{:.2}\" y2=\"{py:.2}\" stroke=\"#e4e7eb\"/>\n\
+             <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"end\" fill=\"#616e7c\">{}</text>\n",
+            plot.left,
+            plot.right,
+            plot.left - 8.0,
+            py + 4.0,
+            fmt_num(*tick)
+        ));
+    }
+    let rotate = categories.len() > 12;
+    for (i, name) in categories.iter().enumerate() {
+        let (px, _) = category_band(plot, categories.len(), i);
+        let text = escape_html(name);
+        if rotate {
+            out.push_str(&format!(
+                "<text transform=\"translate({px:.2},{:.2}) rotate(-40)\" font-size=\"11\" text-anchor=\"end\" fill=\"#616e7c\">{text}</text>\n",
+                plot.bottom + 14.0
+            ));
+        } else {
+            out.push_str(&format!(
+                "<text x=\"{px:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">{text}</text>\n",
+                plot.bottom + 18.0
+            ));
+        }
+    }
+    out.push_str(&format!(
+        "<line x1=\"{l:.2}\" y1=\"{b:.2}\" x2=\"{r:.2}\" y2=\"{b:.2}\" stroke=\"#9aa5b1\"/>\n\
+         <line x1=\"{l:.2}\" y1=\"{t:.2}\" x2=\"{l:.2}\" y2=\"{b:.2}\" stroke=\"#9aa5b1\"/>\n\
+         <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n\
+         <text transform=\"translate(18,{:.2}) rotate(-90)\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n",
+        (plot.left + plot.right) / 2.0,
+        HEIGHT - 30.0,
+        escape_html(x_name),
+        (plot.top + plot.bottom) / 2.0,
+        escape_html(y_name),
+        l = plot.left,
+        r = plot.right,
+        t = plot.top,
+        b = plot.bottom,
+    ));
+}
+
+/// A linear scale from `[start, end]` onto the plot's height.
+fn value_scale(plot: &Plot, start: f64, end: f64) -> impl Fn(f64) -> f64 {
+    let (top, bottom) = (plot.top, plot.bottom);
+    move |v: f64| bottom - (v - start) / (end - start) * (bottom - top)
+}
+
+/// Bars for the measure on y and a line (on its own axis, at the right) for the measure on size.
+fn render_combo(rendered: &Rendered) -> Result<String, RenderError> {
+    let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
+    let x = required(&rendered.id, "combo", "x", &channels.x)?;
+    let y = required(&rendered.id, "combo", "y", &channels.y)?;
+    let line = required(&rendered.id, "combo", "size", &channels.size)?;
+    let table = &rendered.table;
+    let (xi, yi, li) = (table.column_index(&x.name), table.column_index(&y.name), table.column_index(&line.name));
+    let rows: Vec<(String, Option<f64>, Option<f64>)> = table
+        .rows
+        .iter()
+        .map(|row| (label(get(row, xi)), number(get(row, yi)), number(get(row, li))))
+        .collect();
+    let categories: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
+    let plot = category_plot(true);
+    let (lo, hi) = domain(rows.iter().filter_map(|r| r.1), true);
+    let (bar_start, bar_end, bar_ticks) = nice_ticks(lo, hi, 5);
+    let (lo, hi) = domain(rows.iter().filter_map(|r| r.2), true);
+    let (line_start, line_end, line_ticks) = nice_ticks(lo, hi, 5);
+    let bar_px = value_scale(&plot, bar_start, bar_end);
+    let line_px = value_scale(&plot, line_start, line_end);
+    let mut out = open_svg(&rendered.title);
+    category_frame(&mut out, &plot, &categories, &bar_ticks, &bar_px, &x.name, &y.name);
+    let n = rows.len();
+    for (i, (_, bar, _)) in rows.iter().enumerate() {
+        let Some(v) = bar else { continue };
+        let (cx, band) = category_band(&plot, n, i);
+        let (a, b) = (bar_px(0.0f64.clamp(bar_start, bar_end)), bar_px(*v));
+        out.push_str(&format!(
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\"/>\n",
+            cx - band * 0.4,
+            a.min(b),
+            (band * 0.8).max(1.0),
+            (a - b).abs(),
+            crate::vegalite::COMBO_BARS
+        ));
+    }
+    let points: Vec<(f64, f64)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| Some((category_band(&plot, n, i).0, line_px(r.2?))))
+        .collect();
+    let colour = crate::vegalite::COMBO_LINE;
+    let coords: Vec<String> = points.iter().map(|(px, py)| format!("{px:.2},{py:.2}")).collect();
+    out.push_str(&format!(
+        "<polyline points=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"2\"/>\n",
+        coords.join(" ")
+    ));
+    for (px, py) in &points {
+        out.push_str(&format!("<circle cx=\"{px:.2}\" cy=\"{py:.2}\" r=\"3\" fill=\"{colour}\"/>\n"));
+    }
+    // The line's own axis, on the right.
+    out.push_str(&format!(
+        "<line x1=\"{r:.2}\" y1=\"{:.2}\" x2=\"{r:.2}\" y2=\"{:.2}\" stroke=\"#9aa5b1\"/>\n",
+        plot.top,
+        plot.bottom,
+        r = plot.right
+    ));
+    for tick in &line_ticks {
+        out.push_str(&format!(
+            "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" fill=\"{colour}\">{}</text>\n",
+            plot.right + 8.0,
+            line_px(*tick) + 4.0,
+            fmt_num(*tick)
+        ));
+    }
+    out.push_str(&format!(
+        "<text transform=\"translate({:.2},{:.2}) rotate(90)\" font-size=\"13\" text-anchor=\"middle\" fill=\"{colour}\">{}</text>\n</svg>\n",
+        WIDTH - 22.0,
+        (plot.top + plot.bottom) / 2.0,
+        escape_html(&line.name)
+    ));
+    Ok(out)
+}
+
+/// One box per category on x (or one box): quartiles, median, whiskers and outliers.
+fn render_boxplot(rendered: &Rendered) -> Result<String, RenderError> {
+    let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
+    let y = required(&rendered.id, "box plot", "y", &channels.y)?;
+    let table = &rendered.table;
+    let values: Vec<(String, f64)> = match &channels.x {
+        Some(x) => crate::layout::pairs(table, &x.name, &y.name),
+        None => crate::layout::pairs(table, &y.name, &y.name).into_iter().map(|(_, v)| (String::new(), v)).collect(),
+    };
+    let stats = crate::layout::box_stats(&values);
+    let plot = category_plot(false);
+    let (lo, hi) = domain(values.iter().map(|v| v.1), false);
+    let (start, end, ticks) = nice_ticks(lo, hi, 5);
+    let px = value_scale(&plot, start, end);
+    let categories: Vec<String> = stats.iter().map(|s| s.label.clone()).collect();
+    let x_name = channels.x.as_ref().map(|x| x.name.as_str()).unwrap_or("");
+    let mut out = open_svg(&rendered.title);
+    category_frame(&mut out, &plot, &categories, &ticks, &px, x_name, &y.name);
+    let colour = PALETTE[0];
+    for (i, s) in stats.iter().enumerate() {
+        let (cx, band) = category_band(&plot, stats.len(), i);
+        let half = (band * 0.3).min(40.0);
+        out.push_str(&format!(
+            "<line x1=\"{cx:.2}\" y1=\"{:.2}\" x2=\"{cx:.2}\" y2=\"{:.2}\" stroke=\"#1f2933\"/>\n\
+             <line x1=\"{:.2}\" y1=\"{lo:.2}\" x2=\"{:.2}\" y2=\"{lo:.2}\" stroke=\"#1f2933\"/>\n\
+             <line x1=\"{:.2}\" y1=\"{hi:.2}\" x2=\"{:.2}\" y2=\"{hi:.2}\" stroke=\"#1f2933\"/>\n\
+             <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{colour}\"/>\n\
+             <line x1=\"{:.2}\" y1=\"{m:.2}\" x2=\"{:.2}\" y2=\"{m:.2}\" stroke=\"#ffffff\" stroke-width=\"2\"/>\n",
+            px(s.high),
+            px(s.low),
+            cx - half / 2.0,
+            cx + half / 2.0,
+            cx - half / 2.0,
+            cx + half / 2.0,
+            cx - half,
+            px(s.q3),
+            half * 2.0,
+            (px(s.q1) - px(s.q3)).max(1.0),
+            cx - half,
+            cx + half,
+            lo = px(s.low),
+            hi = px(s.high),
+            m = px(s.median),
+        ));
+        for v in &s.outliers {
+            out.push_str(&format!(
+                "<circle cx=\"{cx:.2}\" cy=\"{:.2}\" r=\"3\" fill=\"none\" stroke=\"{colour}\"/>\n",
+                px(*v)
+            ));
+        }
+    }
+    out.push_str("</svg>\n");
+    Ok(out)
+}
+
+/// One rectangle per category, its area sized by the measure, named when there is room.
+fn render_treemap(rendered: &Rendered) -> Result<String, RenderError> {
+    let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
+    let x = required(&rendered.id, "treemap", "x", &channels.x)?;
+    let y = required(&rendered.id, "treemap", "y", &channels.y)?;
+    let table = &rendered.table;
+    let (xi, yi) = (table.column_index(&x.name), table.column_index(&y.name));
+    let names: Vec<String> = table.rows.iter().map(|row| label(get(row, xi))).collect();
+    let values: Vec<f64> = table.rows.iter().map(|row| number(get(row, yi)).unwrap_or(0.0)).collect();
+    let (left, top, width, height) = (LEFT / 2.0, TOP, WIDTH - LEFT, HEIGHT - TOP - 24.0);
+    let tiles = crate::layout::treemap(&values, width / height);
+    let mut out = open_svg(&rendered.title);
+    for (n, tile) in tiles.iter().enumerate() {
+        let (x0, y0) = (left + tile.x0 * width, top + tile.y0 * height);
+        let (w, h) = ((tile.x1 - tile.x0) * width, (tile.y1 - tile.y0) * height);
+        out.push_str(&format!(
+            "<rect x=\"{x0:.2}\" y=\"{y0:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" fill=\"{}\" stroke=\"#ffffff\" stroke-width=\"2\"/>\n",
+            PALETTE[n % PALETTE.len()]
+        ));
+        if w > 48.0 && h > 34.0 {
+            let room = fit_chars(w - 12.0);
+            out.push_str(&format!(
+                "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" font-weight=\"bold\" fill=\"#ffffff\">{}</text>\n\
+                 <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"11\" fill=\"#ffffff\">{}</text>\n",
+                x0 + 6.0,
+                y0 + 17.0,
+                escape_html(&truncate(&names[tile.index], room)),
+                x0 + 6.0,
+                y0 + 31.0,
+                fmt_num(values[tile.index])
+            ));
+        }
+    }
+    out.push_str("</svg>\n");
+    Ok(out)
+}
+
+/// Bars that float from where the running total was to where it is now, then the total.
+fn render_waterfall(rendered: &Rendered) -> Result<String, RenderError> {
+    let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
+    let x = required(&rendered.id, "waterfall", "x", &channels.x)?;
+    let y = required(&rendered.id, "waterfall", "y", &channels.y)?;
+    let steps = crate::layout::waterfall(&crate::layout::pairs(&rendered.table, &x.name, &y.name));
+    let plot = category_plot(false);
+    let (lo, hi) = domain(steps.iter().flat_map(|s| [s.start, s.end]), true);
+    let (start, end, ticks) = nice_ticks(lo, hi, 5);
+    let px = value_scale(&plot, start, end);
+    let categories: Vec<String> = steps.iter().map(|s| s.label.clone()).collect();
+    let mut out = open_svg(&rendered.title);
+    category_frame(&mut out, &plot, &categories, &ticks, &px, &x.name, &y.name);
+    for (i, s) in steps.iter().enumerate() {
+        let (cx, band) = category_band(&plot, steps.len(), i);
+        let colour = crate::vegalite::WATERFALL_COLOURS[s.kind as usize];
+        let (a, b) = (px(s.start), px(s.end));
+        out.push_str(&format!(
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{colour}\"/>\n",
+            cx - band * 0.4,
+            a.min(b),
+            (band * 0.8).max(1.0),
+            (a - b).abs().max(1.0)
+        ));
+        // A thin line carries the running total over to the next bar.
+        if i + 1 < steps.len() && steps[i + 1].kind != crate::layout::StepKind::Total {
+            out.push_str(&format!(
+                "<line x1=\"{:.2}\" y1=\"{b:.2}\" x2=\"{:.2}\" y2=\"{b:.2}\" stroke=\"#9aa5b1\" stroke-dasharray=\"3 2\"/>\n",
+                cx + band * 0.4,
+                cx + band * 0.6
+            ));
+        }
+    }
+    out.push_str("</svg>\n");
+    Ok(out)
+}
+
+/// A KPI as a half-circle dial from zero to the end of its scale, filled up to the value.
+fn render_gauge(rendered: &Rendered, y: &str) -> String {
+    let (value, end) = crate::vegalite::gauge_values(&rendered.options, &rendered.table, y);
+    let share = value.map(|v| (v / end).clamp(0.0, 1.0)).unwrap_or(0.0);
+    let (cx, cy, r) = (WIDTH / 2.0, HEIGHT / 2.0 + 60.0, 170.0);
+    let inner = r * 0.7;
+    let point = |radius: f64, t: f64| {
+        let angle = std::f64::consts::PI * (1.0 - t);
+        (cx + radius * angle.cos(), cy - radius * angle.sin())
+    };
+    let band = |from: f64, to: f64, colour: &str| {
+        let (ax, ay) = point(r, from);
+        let (bx, by) = point(r, to);
+        let (cx2, cy2) = point(inner, to);
+        let (dx, dy) = point(inner, from);
+        format!(
+            "<path d=\"M{ax:.2},{ay:.2} A{r:.2},{r:.2} 0 0 1 {bx:.2},{by:.2} L{cx2:.2},{cy2:.2} A{inner:.2},{inner:.2} 0 0 0 {dx:.2},{dy:.2} Z\" fill=\"{colour}\"/>\n"
+        )
+    };
+    let mut out = open_svg(&rendered.title);
+    out.push_str(&band(0.0, 1.0, "#e4e7eb"));
+    if share > 0.0 {
+        out.push_str(&band(0.0, share, PALETTE[0]));
+    }
+    out.push_str(&format!(
+        "<text x=\"{cx:.2}\" y=\"{:.2}\" font-size=\"48\" font-weight=\"bold\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n\
+         <text x=\"{cx:.2}\" y=\"{:.2}\" font-size=\"15\" text-anchor=\"middle\" fill=\"#616e7c\">{}</text>\n\
+         <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">0</text>\n\
+         <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">{}</text>\n</svg>\n",
+        cy - 8.0,
+        value.map(fmt_num).unwrap_or_default(),
+        cy + 24.0,
+        escape_html(y),
+        cx - (r + inner) / 2.0,
+        cy + 18.0,
+        cx + (r + inner) / 2.0,
+        cy + 18.0,
+        fmt_num(end)
+    ));
+    out
 }
 
 /// Viridis colour stops, matching the `viridis` scheme the Vega-Lite heatmap uses.

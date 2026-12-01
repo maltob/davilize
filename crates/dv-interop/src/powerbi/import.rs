@@ -642,6 +642,10 @@ enum Kind {
     Area { stack: Stack },
     Pie { donut: bool },
     Card,
+    Gauge,
+    Combo,
+    Treemap,
+    Waterfall,
     Scatter,
     Table,
     Matrix,
@@ -661,13 +665,11 @@ fn visual_kind(visual_type: &str, title: &str, warnings: &mut Vec<String>) -> Op
         "pieChart" => Kind::Pie { donut: false },
         "donutChart" => Kind::Pie { donut: true },
         "card" | "cardVisual" | "kpi" => Kind::Card,
-        "lineClusteredColumnComboChart" | "lineStackedColumnComboChart" => {
-            warnings.push(format!(
-                "visual '{title}' ({visual_type}) was imported as a line chart"
-            ));
-            Kind::Line
-        }
-        "funnel" | "treemap" => {
+        "gauge" => Kind::Gauge,
+        "lineClusteredColumnComboChart" | "lineStackedColumnComboChart" => Kind::Combo,
+        "treemap" => Kind::Treemap,
+        "waterfallChart" => Kind::Waterfall,
+        "funnel" => {
             warnings.push(format!(
                 "visual '{title}' ({visual_type}) was imported as a bar chart"
             ));
@@ -845,6 +847,32 @@ fn import_visual(
         Kind::Card => {
             enc.y = first(&mut b, &["Values", "Fields", "Data", "Y"]);
             ChartType::Kpi
+        }
+        Kind::Gauge => {
+            enc.y = first(&mut b, &["Y", "Values"]);
+            options.gauge = true;
+            ChartType::Kpi
+        }
+        Kind::Combo => {
+            enc.x = first(&mut b, &["Category"]);
+            enc.y = first(&mut b, &["Y"]);
+            enc.size = first(&mut b, &["Y2"]);
+            if enc.size.is_none() {
+                // Without a line value it is just columns.
+                ChartType::Bar
+            } else {
+                ChartType::Combo
+            }
+        }
+        Kind::Treemap => {
+            enc.x = first(&mut b, &["Group", "Category"]);
+            enc.y = first(&mut b, &["Values", "Y"]);
+            ChartType::Treemap
+        }
+        Kind::Waterfall => {
+            enc.x = first(&mut b, &["Category"]);
+            enc.y = first(&mut b, &["Y", "Values"]);
+            ChartType::Waterfall
         }
         Kind::Line => {
             enc.x = first(&mut b, &["Category"]);

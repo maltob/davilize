@@ -37,7 +37,7 @@ export function recommendCharts(slots: Slots, columns: ColumnView[], categories?
   };
 
   // One measure and nothing to group by: a single number.
-  if (y?.kind === "measure" && !x && !color) {
+  if (y?.kind === "measure" && y.agg !== "raw" && !x && !color) {
     add("kpi", "KPI");
     return out;
   }
@@ -46,6 +46,18 @@ export function recommendCharts(slots: Slots, columns: ColumnView[], categories?
     add("histogram", "Histogram");
     add("bar", "Bar");
     return out;
+  }
+  // Raw values of one field, grouped or not: how they are spread.
+  if (y?.kind === "measure" && y.agg === "raw" && (!x || x.agg === "raw") && !color && familyOf(columns, y) === "number") {
+    if (!x || familyOf(columns, x) !== "number") {
+      add("boxplot", "Box plot");
+      if (x) add("scatter", "Scatter");
+      return out;
+    }
+  }
+  // A category with two measures: bars and a line.
+  if (x?.kind === "dimension" && y?.kind === "measure" && slots.size?.kind === "measure") {
+    add("combo", "Combo");
   }
   // Two measures: one against the other.
   if (x?.kind === "measure" && y?.kind === "measure") {
@@ -73,13 +85,14 @@ export function recommendCharts(slots: Slots, columns: ColumnView[], categories?
     }
     if (categories !== undefined && categories > MANY_CATEGORIES) {
       add("bar", "Bars across", { orientation: "horizontal" });
+      add("treemap", "Treemap");
       add("bar", "Bar");
-      add("table", "Table");
       return out;
     }
     add("bar", "Bar");
     if (categories === undefined || categories <= PIE_MAX) add("pie", "Pie");
     add("bar", "Bars across", { orientation: "horizontal" });
+    add("treemap", "Treemap");
     return out;
   }
   return out;

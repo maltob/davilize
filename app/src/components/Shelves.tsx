@@ -3,6 +3,7 @@ import type { ChartOptions, ChartType, ColumnView, Parameter, Visual } from "../
 import {
   AGGREGATES,
   markSlots,
+  slotInfo,
   switchChart,
   CHART_TYPES,
   aggregatesFor,
@@ -41,7 +42,11 @@ export const CHART_HINTS: Record<ChartType, string> = {
   scatter: "Scatter: one measure on Columns and one on Rows. Color and Size are optional.",
   histogram: "Histogram: a number field on Columns, to see how its values are spread. Rows counts them.",
   heatmap: "Heatmap: a dimension on Columns, another on Rows, and a measure on Color.",
-  kpi: "KPI: one measure on Rows, shown as a single large number.",
+  kpi: "KPI: one measure on Rows, shown as a single large number or on a gauge.",
+  combo: "Combo: a category on Columns, a measure on Rows for the bars, and a second measure on Line, drawn on its own axis.",
+  treemap: "Treemap: a category on Columns and a measure on Rows; each value is a rectangle sized by the measure.",
+  waterfall: "Waterfall: a category on Columns and a measure on Rows; each step adds or takes away from a running total.",
+  boxplot: "Box plot: a number field on Rows, to see its median, quartiles and outliers. A field on Columns gives one box per value.",
   table: "Table: each field on Columns or Rows becomes a column, with one row per result.",
 };
 
@@ -52,7 +57,7 @@ interface DropCheck {
 }
 
 function slotCheck(chart: ChartType, slot: Slot, label: string): DropCheck {
-  if (slot === "size" && chart !== "scatter") {
+  if (slot === "size" && !markSlots(chart).includes("size")) {
     return { valid: false, message: "Size is used by Scatter charts only. Choose Scatter to use it." };
   }
   if (slot === "color" && !markSlots(chart).includes("color")) {
@@ -122,7 +127,7 @@ function SlotShelves({ keys, visual, slots, columns, onSlot, onSlotMove, onField
   const emptyHint = emptyChartHint(visual.chart, slots);
   return (
     <>
-      {SLOTS.filter((slot) => keys.includes(slot.key)).map((slot) => (
+      {SLOTS.filter((slot) => keys.includes(slot.key)).map((s) => ({ key: s.key, ...slotInfo(visual.chart, s.key) })).map((slot) => (
         <ShelfSlot
           key={slot.key}
           id={`shelf-${slot.key}`}
@@ -424,7 +429,28 @@ function StyleOptions({ visual, onChange }: { visual: Visual; onChange: (options
       <Check key="points" label="Show points" checked={!options.hide_points} onChange={(on) => set({ hide_points: !on })} />,
     );
   }
-  if (chart === "line" || chart === "area") {
+  if (chart === "kpi") {
+    rows.push(<Check key="gauge" label="Show as gauge" checked={Boolean(options.gauge)} onChange={(on) => set({ gauge: on, gauge_max: on ? options.gauge_max : undefined })} />);
+    if (options.gauge) {
+      rows.push(
+        <label key="gauge-max" className="flex flex-col gap-1 text-xs text-muted">
+          Gauge maximum
+          <input
+            type="number"
+            min={0}
+            placeholder="Automatic"
+            value={options.gauge_max ?? ""}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              set({ gauge_max: e.target.value !== "" && Number.isFinite(n) && n > 0 ? n : undefined });
+            }}
+            className={`${control} w-32`}
+          />
+        </label>,
+      );
+    }
+  }
+  if (chart === "line" || chart === "area" || chart === "combo") {
     rows.push(<Check key="smooth" label="Smooth line" checked={Boolean(options.smooth)} onChange={(on) => set({ smooth: on })} />);
   }
   if (chart === "pie") {

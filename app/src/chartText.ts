@@ -23,7 +23,21 @@ export interface ChartTable {
 }
 
 export interface SpecReading {
-  kind: "bar" | "line" | "area" | "pie" | "histogram" | "kpi" | "scatter" | "heatmap" | "table" | "other";
+  kind:
+    | "bar"
+    | "line"
+    | "area"
+    | "pie"
+    | "histogram"
+    | "kpi"
+    | "scatter"
+    | "heatmap"
+    | "combo"
+    | "treemap"
+    | "waterfall"
+    | "boxplot"
+    | "table"
+    | "other";
   rows: Record<string, unknown>[];
   x?: string;
   y?: string;
@@ -56,7 +70,7 @@ export function readSpec(spec: ChartSpec): SpecReading {
   const meta = isRecord(spec.usermeta) ? spec.usermeta : null;
   if (meta && typeof meta.chart === "string") {
     const pick = (key: string) => (typeof meta[key] === "string" ? (meta[key] as string) : undefined);
-    const kinds = ["bar", "line", "area", "pie", "histogram", "kpi", "scatter", "heatmap"] as const;
+    const kinds = ["bar", "line", "area", "pie", "histogram", "kpi", "scatter", "heatmap", "combo", "treemap", "waterfall", "boxplot"] as const;
     const kind = (kinds as readonly string[]).includes(meta.chart) ? (meta.chart as SpecReading["kind"]) : "other";
     const [x, y, color, size] = [pick("x"), pick("y"), pick("color"), pick("size")];
     const columns = [...new Set([x, y, color, size].filter((c): c is string => Boolean(c)))];
@@ -150,18 +164,44 @@ function summaryText(reading: SpecReading): string {
       const spread = range ? ` Values from ${formatNumber(range[0])} to ${formatNumber(range[1])}.` : "";
       return `Histogram of ${reading.x ?? "value"}.${spread}`;
     }
+    case "boxplot": {
+      const y = reading.y ?? "value";
+      if (!reading.x) return `Box plot of ${y}.`;
+      const groups = new Set(rows.map((row) => labelOf(row[reading.x ?? ""]))).size;
+      return `Box plot: ${y} by ${reading.x}. ${count(groups, "group", "groups")}.`;
+    }
     case "bar":
     case "line":
     case "area":
-    case "pie": {
-      const names = { bar: "Bar chart", line: "Line chart", area: "Area chart", pie: "Pie chart" } as const;
+    case "pie":
+    case "combo":
+    case "treemap":
+    case "waterfall": {
+      const names = {
+        bar: "Bar chart",
+        line: "Line chart",
+        area: "Area chart",
+        pie: "Pie chart",
+        combo: "Combo chart",
+        treemap: "Treemap",
+        waterfall: "Waterfall chart",
+      } as const;
       const kind = names[reading.kind];
-      const noun =
-        reading.kind === "bar"
-          ? count(n, "bar", "bars")
-          : reading.kind === "pie"
-            ? count(n, "slice", "slices")
-            : count(n, "point", "points");
+      const nouns = {
+        bar: ["bar", "bars"],
+        pie: ["slice", "slices"],
+        combo: ["category", "categories"],
+        treemap: ["tile", "tiles"],
+        waterfall: ["step", "steps"],
+        line: ["point", "points"],
+        area: ["point", "points"],
+      } as const;
+      const [one, many] = nouns[reading.kind];
+      const noun = count(n, one, many);
+      if (reading.kind === "combo" && reading.size) {
+        const found = extremes(rows, reading.y, (row) => labelOf(row[reading.x ?? ""]));
+        return `${kind}: ${reading.y ?? "value"} (bars) and ${reading.size} (line) by ${reading.x ?? "category"}. ${noun}.${extremesText(found)}`;
+      }
       const found = extremes(rows, reading.y, (row) => {
         const label = labelOf(row[reading.x ?? ""]);
         return reading.color ? `${label} (${labelOf(row[reading.color])})` : label;
@@ -247,6 +287,8 @@ export function chartThemeConfig(colours: ChartColours): ChartSpec {
       gridColor: colours.grid,
     },
     legend: { labelColor: colours.text, titleColor: colours.text },
+    // KPI numbers, gauge labels and bar values.
+    text: { color: colours.text },
     title: { color: colours.text, subtitleColor: colours.muted },
   };
 }

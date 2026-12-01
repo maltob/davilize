@@ -1021,3 +1021,83 @@ fn options_are_left_out_of_the_file_when_default() {
     let round: Visual = serde_json::from_str(&text).unwrap();
     assert_eq!(round.options, dv_core::ChartOptions::default());
 }
+
+/// Profit steps for a waterfall, and a second measure for a combo's line.
+fn profit_steps() -> RecordBatch {
+    batch(vec![
+        ("step", Arc::new(StringArray::from(vec!["Sales", "Costs", "Tax"])) as ArrayRef),
+        ("amount", Arc::new(Float64Array::from(vec![100.0, -40.0, -15.0])) as ArrayRef),
+        ("margin", Arc::new(Float64Array::from(vec![0.5, 0.2, 0.1])) as ArrayRef),
+    ])
+}
+
+#[test]
+fn combo_draws_bars_and_a_line_on_its_own_axis() {
+    let mut e = enc("step", "amount");
+    e.size = Some("margin".into());
+    let rendered = prepare(&visual("c", ChartType::Combo, e), &[profit_steps()]).unwrap();
+    let spec = &rendered.spec;
+    assert_eq!(spec["layer"][0]["mark"]["type"], "bar");
+    assert_eq!(spec["layer"][1]["mark"]["type"], "line");
+    assert_eq!(spec["layer"][1]["encoding"]["y"]["field"], "margin");
+    assert_eq!(spec["resolve"]["scale"]["y"], "independent");
+    let svg = svg::render(&rendered).unwrap();
+    assert_eq!(svg.matches("<polyline").count(), 1, "{svg}");
+    assert_eq!(svg.matches("<rect").count(), 4, "background and three bars: {svg}");
+    assert!(crate::chart_summary(&rendered).starts_with("Combo chart: amount (bars) and margin (line) by step."));
+}
+
+#[test]
+fn waterfall_floats_each_step_and_ends_with_a_total() {
+    let rendered = prepare(&visual("w", ChartType::Waterfall, enc("step", "amount")), &[profit_steps()]).unwrap();
+    let rows = rendered.spec["data"]["values"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[1]["__start"], 100.0);
+    assert_eq!(rows[1]["__end"], 60.0);
+    assert_eq!(rows[3]["step"], "Total");
+    assert_eq!(rows[3]["__end"], 45.0);
+    assert_eq!(rendered.spec["encoding"]["y2"]["field"], "__end");
+    let svg = svg::render(&rendered).unwrap();
+    assert_eq!(svg.matches("fill=\"#c2453d\"").count(), 2, "two falls: {svg}");
+    assert!(crate::chart_summary(&rendered).ends_with("Total: 45."));
+}
+
+#[test]
+fn treemap_tiles_carry_their_rows() {
+    let rendered = prepare(&visual("t", ChartType::Treemap, enc("region", "total_revenue")), &[regions()]).unwrap();
+    let rows = rendered.spec["data"]["values"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["region"], "North");
+    assert!(rows[0]["__x1"].as_f64().unwrap() > 0.5, "the larger tile takes most of the width");
+    let svg = svg::render(&rendered).unwrap();
+    assert!(svg.contains(">North<") && svg.contains(">150<"), "{svg}");
+}
+
+#[test]
+fn boxplot_uses_raw_values() {
+    let data = batch(vec![
+        ("region", Arc::new(StringArray::from(vec!["N", "N", "N", "N", "S", "S"])) as ArrayRef),
+        ("revenue", Arc::new(Float64Array::from(vec![1.0, 2.0, 3.0, 40.0, 5.0, 7.0])) as ArrayRef),
+    ]);
+    let rendered = prepare(&visual("b", ChartType::Boxplot, enc("region", "revenue")), &[data]).unwrap();
+    assert_eq!(rendered.spec["mark"]["type"], "boxplot");
+    let svg = svg::render(&rendered).unwrap();
+    assert_eq!(svg.matches("<circle").count(), 1, "40 is an outlier: {svg}");
+    assert!(crate::chart_summary(&rendered).starts_with("Box plot: revenue by region. 2 groups."));
+}
+
+#[test]
+fn kpi_gauge_fills_a_half_circle_up_to_the_value() {
+    let data = batch(vec![("total", Arc::new(Float64Array::from(vec![73.0])) as ArrayRef)]);
+    let mut e = Encodings::default();
+    e.y = Some("total".into());
+    let v = with_options(visual("g", ChartType::Kpi, e), dv_core::ChartOptions { gauge: true, ..Default::default() });
+    let rendered = prepare(&v, &[data]).unwrap();
+    let arc = &rendered.spec["layer"][0];
+    assert_eq!(arc["mark"]["type"], "arc");
+    assert_eq!(arc["transform"][2]["calculate"], "clamp(datum[\"total\"], 0, 100)");
+    let svg = svg::render(&rendered).unwrap();
+    assert_eq!(svg.matches("<path").count(), 2, "track and fill: {svg}");
+    assert!(svg.contains(">100<"));
+    assert_eq!(crate::chart_summary(&rendered), "total: 73. Gauge to 100.");
+}

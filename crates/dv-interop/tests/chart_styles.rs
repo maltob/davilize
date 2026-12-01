@@ -79,6 +79,73 @@ fn styles_round_trip_through_a_power_bi_template() {
     assert!(back.visuals[4].encodings.y.is_some());
 }
 
+/// The sample bar chart as a combo (with a row count as the line), treemap, waterfall and gauge.
+fn new_types_report() -> Report {
+    let mut report = Report::load(&examples().join("sample.dvz")).unwrap();
+    let bar = report.visuals[0].clone();
+    let mut visuals = Vec::new();
+
+    let mut combo = bar.clone();
+    combo.id = "combo".into();
+    combo.chart = ChartType::Combo;
+    combo.measures.push(dv_core::Measure { field: "revenue".into(), agg: dv_core::Aggregate::Count, alias: None });
+    combo.encodings.size = Some("count_revenue".into());
+    visuals.push(combo);
+
+    for (id, chart) in [("treemap", ChartType::Treemap), ("waterfall", ChartType::Waterfall)] {
+        let mut v = bar.clone();
+        v.id = id.into();
+        v.chart = chart;
+        visuals.push(v);
+    }
+
+    let mut gauge = bar;
+    gauge.id = "gauge".into();
+    gauge.chart = ChartType::Kpi;
+    gauge.dimensions.clear();
+    gauge.sort = None;
+    gauge.encodings = Encodings { y: gauge.encodings.y.clone(), ..Default::default() };
+    gauge.options.gauge = true;
+    visuals.push(gauge);
+
+    report.visuals = visuals;
+    report.dashboards.clear();
+    report
+}
+
+fn trip_new(format: Format, file: &str) -> (Report, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join(file);
+    let exported = export(&new_types_report(), &examples(), format, &target).unwrap();
+    let imported = import(&target, &dir.path().join("imported"), &ImportOptions::default()).unwrap();
+    // What changed on the way out, then on the way back in.
+    (imported.report, [exported.warnings, imported.warnings].concat())
+}
+
+#[test]
+fn combo_treemap_waterfall_and_gauge_round_trip_through_power_bi() {
+    let (back, warnings) = trip_new(Format::Pbit, "new.pbit");
+    let got = charts(&back);
+    assert_eq!(got.len(), 4, "{got:?} {warnings:?}");
+    assert_eq!(got[0].0, ChartType::Combo, "{:?}", back.visuals[0]);
+    assert!(back.visuals[0].encodings.size.is_some());
+    assert_eq!(got[1].0, ChartType::Treemap);
+    assert_eq!(back.visuals[1].encodings.x.as_deref(), Some("region"));
+    assert_eq!(got[2].0, ChartType::Waterfall);
+    assert_eq!((got[3].0, got[3].1.gauge), (ChartType::Kpi, true));
+}
+
+#[test]
+fn treemaps_round_trip_through_tableau_and_the_rest_say_what_changed() {
+    let (back, warnings) = trip_new(Format::Twb, "new.twb");
+    let got = charts(&back);
+    assert_eq!(got.len(), 4, "{got:?} {warnings:?}");
+    assert_eq!(got[1].0, ChartType::Treemap, "{:?}", back.visuals[1]);
+    assert_eq!(back.visuals[1].encodings.x.as_deref(), Some("region"));
+    let said = |word: &str| warnings.iter().any(|w| w.contains(word));
+    assert!(said("Dual Axis") && said("Gantt") && said("gauge"), "{warnings:?}");
+}
+
 #[test]
 fn styles_round_trip_through_a_tableau_workbook() {
     let (back, warnings) = trip(Format::Twb, "out.twb");

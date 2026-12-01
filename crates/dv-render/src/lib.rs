@@ -13,6 +13,7 @@
 
 pub mod dashboard;
 pub mod html;
+pub mod layout;
 pub mod raster;
 pub mod style;
 pub mod summary;
@@ -75,7 +76,8 @@ pub fn prepare_with_cap(
     cap: usize,
 ) -> Result<Rendered, RenderError> {
     let sampling = match visual.chart {
-        ChartType::Scatter => Sampling::Stride,
+        // Raw rows: an even sample keeps their spread, where the first rows might not.
+        ChartType::Scatter | ChartType::Boxplot => Sampling::Stride,
         _ => Sampling::Head,
     };
     let table = Table::from_batches(batches, cap, sampling)?;

@@ -514,6 +514,12 @@ pub struct ChartOptions {
     /// Where the legend goes (default right).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legend: Option<LegendPosition>,
+    /// KPI: show the number on a half-circle gauge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gauge: bool,
+    /// KPI gauge: the value at the end of the dial. Left out, a round number above the value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauge_max: Option<f64>,
 }
 
 impl ChartOptions {
@@ -531,6 +537,24 @@ impl ChartOptions {
 
     pub fn bins(&self) -> u32 {
         self.bins.unwrap_or(20).clamp(2, 200)
+    }
+
+    /// The end of a gauge's dial for `value`: the chart's own maximum when it is set and
+    /// positive, else a round number at or above the value (1, 2, 2.5 or 5 times a power of ten).
+    pub fn gauge_end(&self, value: f64) -> f64 {
+        if let Some(max) = self.gauge_max.filter(|m| m.is_finite() && *m > 0.0) {
+            return max;
+        }
+        let v = value.abs();
+        if !v.is_finite() || v == 0.0 {
+            return 1.0;
+        }
+        let power = 10f64.powf(v.log10().floor());
+        [1.0, 2.0, 2.5, 5.0, 10.0]
+            .iter()
+            .map(|step| step * power)
+            .find(|end| *end >= v)
+            .unwrap_or(10.0 * power)
     }
 }
 
@@ -588,6 +612,16 @@ pub enum ChartType {
     Kpi,
     /// A numeric field on x grouped into bins; y is the count of rows per value.
     Histogram,
+    /// Bars for the measure on y and a line for the measure on size, by the category on x.
+    /// The line has its own axis on the right.
+    Combo,
+    /// How the raw values on y are spread (median, quartiles, outliers), per category on x.
+    Boxplot,
+    /// One rectangle per category on x, its area sized by the measure on y.
+    Treemap,
+    /// How a total builds up: each category on x adds or takes away its measure on y,
+    /// ending with a total bar.
+    Waterfall,
 }
 
 /// Maps fields to visual channels. Values are field names or measure aliases.

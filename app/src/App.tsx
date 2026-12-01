@@ -998,6 +998,7 @@ export default function App() {
         >
           <DataPanel
             report={report}
+            chart={draft?.chart}
             reportPath={reportPath}
             datasets={report.datasets}
             sources={report.sources}

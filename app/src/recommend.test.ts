@@ -29,8 +29,8 @@ test("a date by a measure is a line first", () => {
 
 test("a few categories suggest bars and a pie; many suggest bars across", () => {
   const slots = { ...empty, x: dim("region"), y: sum("revenue") };
-  assert.deepEqual(charts(slots, 4), ["Bar", "Pie", "Bars across"]);
-  assert.deepEqual(charts(slots, 9), ["Bar", "Bars across"]);
+  assert.deepEqual(charts(slots, 4), ["Bar", "Pie", "Bars across", "Treemap"]);
+  assert.deepEqual(charts(slots, 9), ["Bar", "Bars across", "Treemap"]);
   const many = recommendCharts(slots, columns, 40);
   assert.equal(many[0]!.label, "Bars across");
   assert.deepEqual(many[0]!.options, { orientation: "horizontal" });
@@ -117,4 +117,29 @@ test("switching chart type keeps a named measure and its sort", async () => {
   assert.equal(kpi.encodings.x, null);
   assert.equal(kpi.encodings.y, "sum_revenue");
   assert.equal(kpi.sort, null);
+});
+
+test("raw values of a number are a box plot; a second measure on Line is a combo", () => {
+  const raw = (field: string): Pill => ({ field, kind: "measure", agg: "raw" });
+  assert.deepEqual(charts({ ...empty, x: raw("region"), y: raw("revenue") }), ["Box plot", "Scatter"]);
+  assert.deepEqual(charts({ ...empty, y: raw("revenue") }), ["Box plot"]);
+  assert.equal(charts({ ...empty, x: dim("region"), y: sum("revenue"), size: sum("units") })[0], "Combo");
+});
+
+test("a box plot takes the totals off its shelves", async () => {
+  const { slotsForChart, emptyChartHint } = await import("./model.ts");
+  const slots = slotsForChart("boxplot", { ...empty, x: dim("region"), y: sum("revenue") });
+  assert.deepEqual([slots.x?.agg, slots.y?.agg], ["raw", "raw"]);
+  assert.equal(emptyChartHint("boxplot", slots), null);
+  assert.match(emptyChartHint("combo", { x: dim("region"), y: sum("revenue") }) ?? "", /Line/);
+});
+
+test("leaving a box plot totals its fields again", async () => {
+  const { slotsForChart } = await import("./model.ts");
+  const raw = (field: string): Pill => ({ field, kind: "measure", agg: "raw" });
+  const bar = slotsForChart("bar", { ...empty, x: raw("region"), y: raw("revenue") });
+  assert.deepEqual(bar.x, dim("region"));
+  assert.deepEqual(bar.y, sum("revenue"));
+  // A scatter keeps raw values.
+  assert.equal(slotsForChart("scatter", { ...empty, x: raw("units"), y: raw("revenue") }).y?.agg, "raw");
 });

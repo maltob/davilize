@@ -28,6 +28,10 @@ pub fn build_spec(visual: &Visual, table: &Table, notes: &[String]) -> Result<Va
         ChartType::Kpi => kpi(visual, table, &channels, title),
         ChartType::Histogram => histogram(visual, table, &channels, title),
         ChartType::Table => Ok(grid(table, title)),
+        ChartType::Combo => combo(visual, table, &channels, title),
+        ChartType::Boxplot => boxplot(visual, table, &channels, title),
+        ChartType::Treemap => treemap(visual, table, &channels, title),
+        ChartType::Waterfall => waterfall(visual, table, &channels, title),
     }
     .map(|spec| with_legend(spec, &visual.options))
     .map(|spec| with_meta(spec, visual))
@@ -326,10 +330,146 @@ fn pie(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Res
     Ok(Value::Object(spec))
 }
 
+/// Bars for the measure on y and a line for the measure on size, by the category on x. The
+/// line gets its own axis on the right, as the two measures are often on different scales.
+fn combo(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+    let x = required(&visual.id, "combo", "x", &channels.x)?;
+    let y = required(&visual.id, "combo", "y", &channels.y)?;
+    let line = required(&visual.id, "combo", "size", &channels.size)?;
+    let mut spec = base(title, rows_json(table, false));
+    let line_colour = COMBO_LINE;
+    spec.insert("encoding".into(), json!({"x": encode_axis(&x)}));
+    spec.insert(
+        "layer".into(),
+        json!([
+            {"mark": {"type": "bar", "tooltip": true, "color": COMBO_BARS},
+             "encoding": {"y": {"field": y.name, "type": "quantitative", "axis": {"title": y.name}}}},
+            {"mark": {"type": "line", "point": true, "tooltip": true, "color": line_colour, "interpolate": if visual.options.smooth { "monotone" } else { "linear" }},
+             "encoding": {"y": {"field": line.name, "type": "quantitative",
+                                "axis": {"title": line.name, "orient": "right", "titleColor": line_colour}}}}
+        ]),
+    );
+    spec.insert("resolve".into(), json!({"scale": {"y": "independent"}}));
+    Ok(Value::Object(spec))
+}
+
+/// A combo chart's colours: blue bars and an orange line, so the two measures stand apart.
+pub(crate) const COMBO_BARS: &str = crate::style::PALETTE[1];
+pub(crate) const COMBO_LINE: &str = crate::style::PALETTE[0];
+
+/// A box plot of the raw values on y, one box per category on x (or one box without it).
+fn boxplot(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+    let y = required(&visual.id, "box plot", "y", &channels.y)?;
+    let mut encoding = Map::new();
+    if let Some(x) = &channels.x {
+        encoding.insert("x".into(), encode_axis(x));
+    }
+    encoding.insert("y".into(), json!({"field": y.name, "type": "quantitative", "scale": {"zero": false}}));
+    let mut spec = base(title, rows_json(table, false));
+    // Grey whiskers and outliers read on light and dark backgrounds alike.
+    spec.insert(
+        "mark".into(),
+        json!({"type": "boxplot", "extent": 1.5, "size": 36, "tooltip": true,
+               "rule": {"color": "#9aa5b1"}, "ticks": {"color": "#9aa5b1"}, "outliers": {"color": "#9aa5b1"}}),
+    );
+    spec.insert("encoding".into(), Value::Object(encoding));
+    Ok(Value::Object(spec))
+}
+
+/// How wide a treemap is for its height, when laying out its tiles.
+pub(crate) const TREEMAP_ASPECT: f64 = WIDTH as f64 / HEIGHT as f64;
+
+/// A treemap: one rectangle per category on x, sized by the measure on y. Vega-Lite has no
+/// treemap layout, so the tiles are worked out here and drawn as rectangles on a 0–1 grid.
+fn treemap(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+    let x = required(&visual.id, "treemap", "x", &channels.x)?;
+    let y = required(&visual.id, "treemap", "y", &channels.y)?;
+    let values: Vec<f64> = table
+        .rows
+        .iter()
+        .map(|row| crate::layout::number(table.column_index(&y.name).and_then(|i| row.get(i))).unwrap_or(0.0))
+        .collect();
+    let Value::Array(mut rows) = rows_json(table, false) else { unreachable!() };
+    let tiles = crate::layout::treemap(&values, TREEMAP_ASPECT);
+    let mut drawn = Vec::new();
+    for tile in tiles {
+        let mut row = rows[tile.index].take();
+        if let Some(map) = row.as_object_mut() {
+            map.insert("__x0".into(), json!(tile.x0));
+            map.insert("__x1".into(), json!(tile.x1));
+            map.insert("__y0".into(), json!(tile.y0));
+            map.insert("__y1".into(), json!(tile.y1));
+            map.insert("__xm".into(), json!((tile.x0 + tile.x1) / 2.0));
+            map.insert("__ym".into(), json!((tile.y0 + tile.y1) / 2.0));
+            map.insert("__area".into(), json!((tile.x1 - tile.x0) * (tile.y1 - tile.y0)));
+        }
+        drawn.push(row);
+    }
+    rows.clear();
+    let mut spec = base(title, Value::Array(drawn));
+    let unit = |field: &str, reverse: bool| {
+        json!({"field": field, "type": "quantitative", "axis": null, "scale": {"domain": [0, 1], "nice": false, "reverse": reverse}})
+    };
+    spec.insert(
+        "layer".into(),
+        json!([
+            {"mark": {"type": "rect", "tooltip": {"content": "data"}, "stroke": "#ffffff", "strokeWidth": 2},
+             "encoding": {
+                "x": unit("__x0", false), "x2": {"field": "__x1"},
+                "y": unit("__y0", true), "y2": {"field": "__y1"},
+                "color": {"field": x.name, "type": "nominal", "legend": null, "sort": null}}},
+            {"transform": [{"filter": "datum.__area > 0.015"}],
+             "mark": {"type": "text", "color": "#ffffff", "fontWeight": "bold", "limit": 120},
+             "encoding": {
+                "x": unit("__xm", false), "y": unit("__ym", true),
+                "text": {"field": x.name, "type": "nominal"}}}
+        ]),
+    );
+    Ok(Value::Object(spec))
+}
+
+/// Waterfall bar colours: rises, falls and the closing total.
+pub(crate) const WATERFALL_COLOURS: [&str; 3] = ["#2f8f5b", "#c2453d", "#6b7785"];
+
+/// A waterfall: each category's measure moves a running total up or down, and a last bar
+/// shows where it ends. The bars' ends are worked out here.
+fn waterfall(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+    let x = required(&visual.id, "waterfall", "x", &channels.x)?;
+    let y = required(&visual.id, "waterfall", "y", &channels.y)?;
+    let steps = crate::layout::waterfall(&crate::layout::pairs(table, &x.name, &y.name));
+    let rows: Vec<Value> = steps
+        .iter()
+        .map(|s| {
+            let delta = if s.kind == crate::layout::StepKind::Total { s.end } else { s.end - s.start };
+            json!({
+                x.name.clone(): s.label, y.name.clone(): delta,
+                "__start": s.start, "__end": s.end, "__kind": s.kind.label()
+            })
+        })
+        .collect();
+    let mut spec = base(title, Value::Array(rows));
+    spec.insert("mark".into(), json!({"type": "bar", "tooltip": true}));
+    spec.insert(
+        "encoding".into(),
+        json!({
+            "x": {"field": x.name, "type": "nominal", "sort": null},
+            "y": {"field": "__start", "type": "quantitative", "title": y.name},
+            "y2": {"field": "__end"},
+            "color": {"field": "__kind", "type": "nominal", "title": null,
+                      "scale": {"domain": ["Increase", "Decrease", "Total"], "range": WATERFALL_COLOURS}}
+        }),
+    );
+    Ok(Value::Object(spec))
+}
+
 /// A KPI card: the measure on y as one large number, with its name under it. With several
-/// rows (a field was left on Columns), the first row is shown.
+/// rows (a field was left on Columns), the first row is shown. With the gauge option, the
+/// number sits in a half-circle dial filled up to it.
 fn kpi(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
     let y = required(&visual.id, "KPI", "y", &channels.y)?;
+    if visual.options.gauge {
+        return gauge(visual, table, &y, title);
+    }
     let mut spec = base(title, rows_json(table, false));
     spec.insert("height".into(), json!(160));
     spec.insert(
@@ -347,6 +487,57 @@ fn kpi(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Res
     );
     Ok(Value::Object(spec))
 }
+
+/// The value of a gauge, and the end of its dial.
+pub(crate) fn gauge_values(visual_options: &ChartOptions, table: &Table, y: &str) -> (Option<f64>, f64) {
+    let value = table
+        .rows
+        .first()
+        .and_then(|row| crate::layout::number(table.column_index(y).and_then(|i| row.get(i))));
+    (value, visual_options.gauge_end(value.unwrap_or(0.0)))
+}
+
+/// A KPI as a gauge: a half-circle dial from zero to its end, filled up to the value.
+fn gauge(visual: &Visual, table: &Table, y: &Field, title: Value) -> Result<Value, RenderError> {
+    let (_, end) = gauge_values(&visual.options, table, &y.name);
+    let mut spec = base(title, rows_json(table, false));
+    spec.insert("height".into(), json!(GAUGE_HEIGHT));
+    let first = json!([{"window": [{"op": "row_number", "as": "__n"}]}, {"filter": "datum.__n == 1"}]);
+    let value = format!("datum[{}]", js_string(&y.name));
+    let half = std::f64::consts::FRAC_PI_2;
+    spec.insert(
+        "layer".into(),
+        json!([
+            {"transform": [
+                {"window": [{"op": "row_number", "as": "__n"}]}, {"filter": "datum.__n == 1"},
+                {"calculate": format!("clamp({value}, 0, {end})"), "as": "__filled"},
+                {"calculate": format!("{end} - datum.__filled"), "as": "__rest"},
+                {"fold": ["__filled", "__rest"], "as": ["__part", "__v"]}
+             ],
+             "mark": {"type": "arc", "innerRadius": GAUGE_RADIUS * 0.7, "outerRadius": GAUGE_RADIUS},
+             "encoding": {
+                "theta": {"field": "__v", "type": "quantitative", "stack": true, "scale": {"range": [-half, half]}},
+                "order": {"field": "__part", "type": "nominal", "sort": "ascending"},
+                "color": {"field": "__part", "type": "nominal", "legend": null,
+                          "scale": {"domain": ["__filled", "__rest"], "range": [crate::style::PALETTE[0], GAUGE_TRACK]}},
+                // The unfilled part is faint, so it reads on light and dark backgrounds.
+                "opacity": {"condition": {"test": "datum.__part == '__rest'", "value": 0.35}, "value": 1}}},
+            {"transform": first.clone(),
+             "mark": {"type": "text", "fontSize": 32, "fontWeight": "bold", "baseline": "bottom", "dy": -4, "tooltip": true},
+             "encoding": {"text": {"field": y.name, "type": "quantitative", "format": ",.4~f"}}},
+            {"transform": first,
+             "mark": {"type": "text", "fontSize": 13, "baseline": "top", "dy": 8, "opacity": 0.7},
+             "encoding": {"text": {"value": format!("{} (0 to {})", y.name, crate::summary::fmt_number(end))}}}
+        ]),
+    );
+    Ok(Value::Object(spec))
+}
+
+/// A gauge's dial: its outer radius, height of the view (the dial's centre is the view's
+/// centre, so the half circle and the text under it fit) and the colour of its unfilled part.
+const GAUGE_RADIUS: f64 = 120.0;
+const GAUGE_HEIGHT: u32 = 270;
+pub(crate) const GAUGE_TRACK: &str = "#9aa5b1";
 
 /// A histogram: the numeric field on x binned, and the row counts on y added up per bin.
 /// The query groups by the exact value, so one row per distinct value is shipped, not every row.

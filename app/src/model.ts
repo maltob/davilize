@@ -54,19 +54,32 @@ export const CHART_TYPES: { value: Visual["chart"]; label: string }[] = [
   { value: "bar", label: "Bar" },
   { value: "line", label: "Line" },
   { value: "area", label: "Area" },
+  { value: "combo", label: "Combo" },
   { value: "pie", label: "Pie" },
+  { value: "treemap", label: "Treemap" },
   { value: "scatter", label: "Scatter" },
   { value: "histogram", label: "Histogram" },
+  { value: "boxplot", label: "Box plot" },
   { value: "heatmap", label: "Heatmap" },
+  { value: "waterfall", label: "Waterfall" },
   { value: "kpi", label: "KPI" },
   { value: "table", label: "Table" },
 ];
+
+/** A shelf's name and hint for a chart type: a combo chart's Size shelf holds its line. */
+export function slotInfo(chart: Visual["chart"], slot: Slot): { label: string; hint: string } {
+  if (chart === "combo" && slot === "size") return { label: "Line", hint: "measure drawn as a line, on its own axis" };
+  const { label, hint } = SLOTS.find((s) => s.key === slot)!;
+  return { label, hint };
+}
 
 /** The shelves under Marks for each chart type: Color for series, Size for scatter points. */
 export function markSlots(chart: Visual["chart"]): Slot[] {
   switch (chart) {
     case "scatter":
       return ["color", "size"];
+    case "combo":
+      return ["size"];
     case "bar":
     case "line":
     case "area":
@@ -90,6 +103,21 @@ export function slotsForChart(chart: Visual["chart"], slots: Slots): Slots {
     const field = slots.x?.field ?? slots.y?.field;
     if (!field) return kept;
     return { x: { field, kind: "dimension", agg: "sum" }, y: { field, kind: "measure", agg: "count" }, color: null, size: null };
+  }
+  if (chart === "boxplot") {
+    // A box plot reads every row: the values on Rows and the groups on Columns are not totalled.
+    const raw = (pill: Pill | null): Pill | null => (pill ? { field: pill.field, kind: "measure", agg: "raw" } : null);
+    return { ...kept, x: raw(slots.x), y: raw(slots.y) };
+  }
+  if (chart !== "scatter" && chart !== "table") {
+    // Coming from a box plot: its untotalled fields group again, and its values are summed.
+    const totalled = (slot: Slot, pill: Pill | null): Pill | null => {
+      if (!pill || pill.agg !== "raw") return pill;
+      return expectedKind(chart, slot) === "dimension"
+        ? { field: pill.field, kind: "dimension", agg: "sum" }
+        : { field: pill.field, kind: "measure", agg: "sum" };
+    };
+    return { ...kept, x: totalled("x", kept.x), y: totalled("y", kept.y) };
   }
   return kept;
 }
@@ -228,6 +256,21 @@ export function emptyChartHint(chart: ChartType, slots: Partial<Record<Slot, unk
       if (!slots.x) return "Add a category to Columns: each value becomes a slice.";
       if (!slots.y) return "Add a measure to Rows to size the slices.";
       return null;
+    case "combo":
+      if (!slots.y) return "Add a measure to Rows for the bars.";
+      if (!slots.x) return "Add a field to Columns to draw this chart.";
+      if (!slots.size) return "Add a second measure to Line under Marks: it is drawn as a line.";
+      return null;
+    case "treemap":
+      if (!slots.x) return "Add a category to Columns: each value becomes a rectangle.";
+      if (!slots.y) return "Add a measure to Rows to size the rectangles.";
+      return null;
+    case "waterfall":
+      if (!slots.x) return "Add a category to Columns: each value becomes a step.";
+      if (!slots.y) return "Add a measure to Rows: each step adds or takes away its value.";
+      return null;
+    case "boxplot":
+      return slots.y ? null : "Add a number field to Rows to see how its values are spread. Columns splits it into groups.";
     case "kpi":
       if (!slots.y) return "Add a measure to Rows to show it as one number.";
       if (slots.x) return "Take the field off Columns: a KPI shows one number, not one per value.";
@@ -303,9 +346,13 @@ export function expectedKind(chart: Visual["chart"], slot: Slot): Pill["kind"] |
     case "bar":
     case "line":
     case "area":
+    case "combo":
     case "pie":
+    case "treemap":
+    case "waterfall":
     case "kpi":
     case "histogram":
+    case "boxplot":
       return slot === "x" || slot === "color" ? "dimension" : "measure";
     case "scatter":
       return slot === "color" ? "dimension" : "measure";
@@ -324,6 +371,8 @@ export function expectedKind(chart: Visual["chart"], slot: Slot): Pill["kind"] |
 export function pillFor(column: ColumnView, slot?: Slot, chart?: Visual["chart"]): Pill {
   const wanted = slot && chart ? expectedKind(chart, slot) : null;
   const kind = wanted ?? (column.role === "measure" ? "measure" : "dimension");
+  // A box plot shows each row's value, grouped by the field on Columns without totals.
+  if (chart === "boxplot" && (slot === "x" || slot === "y")) return { field: column.name, kind: "measure", agg: "raw" };
   return kind === "measure"
     ? { field: column.name, kind, agg: defaultAgg(column) }
     : { field: column.name, kind, agg: "sum" };

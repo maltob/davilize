@@ -172,6 +172,37 @@ const CHART_PATHS: Record<ChartType, ReactNode> = {
       <path d="M6 15V9l2 3 2-3v6M13 9h3a2 2 0 010 4h-3v2M13 9v4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </>
   ),
+  combo: (
+    <>
+      <rect x="3" y="12" width="4" height="9" rx="1" opacity=".55" />
+      <rect x="10" y="9" width="4" height="12" rx="1" opacity=".55" />
+      <rect x="17" y="14" width="4" height="7" rx="1" opacity=".55" />
+      <path d="M3 9l7-5 7 6 4-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
+  treemap: (
+    <>
+      <rect x="3" y="3" width="10" height="18" rx="1" />
+      <rect x="14" y="3" width="7" height="10" rx="1" opacity=".7" />
+      <rect x="14" y="14" width="7" height="7" rx="1" opacity=".4" />
+    </>
+  ),
+  waterfall: (
+    <>
+      <rect x="2" y="10" width="4" height="11" />
+      <rect x="7" y="5" width="4" height="5" opacity=".7" />
+      <rect x="12" y="5" width="4" height="7" opacity=".4" />
+      <rect x="17" y="12" width="5" height="9" />
+    </>
+  ),
+  boxplot: (
+    <>
+      <path d="M7 3v4M7 17v4M17 6v3M17 16v3M5 3h4M5 21h4M15 6h4M15 19h4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <rect x="4" y="7" width="6" height="10" rx="1" opacity=".7" />
+      <rect x="14" y="9" width="6" height="7" rx="1" opacity=".7" />
+      <path d="M4 12h6M14 13h6" stroke="currentColor" strokeWidth="1.5" />
+    </>
+  ),
   heatmap: (
     <>
       <rect x="3" y="3" width="8" height="8" rx="1" opacity=".35" />

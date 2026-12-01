@@ -96,15 +96,20 @@ The allowlist lives in `crates/dv-engine/src/calc.rs`. Change this document and 
 }
 ```
 
-- `chart`: `bar`, `line`, `area`, `pie`, `scatter`, `histogram`, `heatmap`, `kpi`, `table`.
+- `chart`: `bar`, `line`, `area`, `combo`, `pie`, `treemap`, `scatter`, `histogram`, `boxplot`, `heatmap`, `waterfall`, `kpi`, `table`.
   - `pie`: the category is `x` and the slice size `y`; past 6 slices the smallest are summed as "Other".
-  - `kpi`: one measure on `y`, shown as a single number.
+  - `kpi`: one measure on `y`, shown as a single number (or a gauge, see `options`).
+  - `combo`: bars for the measure on `y` and a line, on its own axis, for the measure on `size`, by the category on `x`.
+  - `treemap`: one rectangle per category on `x`, its area sized by `y`.
+  - `waterfall`: each category on `x` adds its `y` to a running total; a closing "Total" bar is added.
+  - `boxplot`: the raw values of `y` (no measures: rows are not totalled), one box per value of `x` when set.
   - `histogram`: a number field grouped on `x` with its row count on `y` (e.g. `count_units`); values are binned when drawn.
 - `options` (optional; left out when every option is at its default) sets how the chart looks:
   - `orientation`: `vertical` (default) or `horizontal` (bar).
   - `stack`: `stacked` (default), `grouped` or `percent` (bar and area with a `color` series).
   - `labels`: `true` prints each bar's value (bar). `hide_points`: `true` drops the dots (line). `smooth`: `true` curves the line (line, area).
   - `donut`: `true` draws a ring (pie). `bins`: about how many bins (histogram, default 20).
+  - `gauge`: `true` shows a KPI on a half-circle dial; `gauge_max` sets its end (default: a round number at or above the value).
   - `legend`: `right` (default), `bottom` or `none`.
 - `agg`: `sum`, `avg`, `min`, `max`, `count`, `count_distinct`. Without an alias, the output column is `<agg>_<field>`.
 - `sort.direction`: `asc` (default) or `desc`. Grouped results are tie-broken by the dimensions, so row order is stable.

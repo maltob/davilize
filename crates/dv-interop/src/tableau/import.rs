@@ -1003,6 +1003,10 @@ fn import_worksheet(
             ChartType::Kpi
         }
         "text" => ChartType::Table,
+        // Squares with no shelves, a field on Color and a measure on Size: a treemap.
+        "square" if cols.is_empty() && rows.is_empty() && encodings.color.is_some() && encodings.size.is_some() => {
+            ChartType::Treemap
+        }
         "square" => {
             if cols.is_empty() || rows.is_empty() {
                 ChartType::Table
@@ -1047,6 +1051,10 @@ fn import_worksheet(
             encodings.y = wedge;
         }
         ChartType::Kpi => encodings.y = text,
+        ChartType::Treemap => {
+            encodings.x = encodings.color.take();
+            encodings.y = encodings.size.take();
+        }
         _ => {
             encodings.x = cols.first().cloned();
             encodings.y = rows.first().cloned();

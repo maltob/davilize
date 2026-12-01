@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { CalculatedField, ColumnView, Dataset, Parameter, Report, Source } from "../types";
-import { SLOTS, describeJoin, type Slot } from "../model";
+import type { CalculatedField, ChartType, ColumnView, Dataset, Parameter, Report, Source } from "../types";
+import { SLOTS, describeJoin, slotInfo, type Slot } from "../model";
 import { CalculatedFieldsSection } from "./CalculatedFields";
 import { JoinsSection } from "./Joins";
 import { ParametersSection } from "./Parameters";
@@ -13,6 +13,8 @@ export type FieldTarget = Slot | "filter";
 
 interface Props {
   report: Report;
+  /** The chart being built, which names its shelves ("Line" on a combo chart). */
+  chart?: ChartType;
   reportPath: string | null;
   datasets: Dataset[];
   sources: Source[];
@@ -52,6 +54,7 @@ function sourceLabel(dataset: Dataset | undefined, sources: Source[]): string {
  */
 export function DataPanel({
   report,
+  chart,
   reportPath,
   datasets,
   sources,
@@ -156,8 +159,8 @@ export function DataPanel({
 
       {active && (
         <>
-          <FieldGroup title="Dimensions" columns={dimensions} filtered={needle !== ""} onAddField={onAddField} />
-          <FieldGroup title="Measures" columns={measures} filtered={needle !== ""} onAddField={onAddField} />
+          <FieldGroup title="Dimensions" columns={dimensions} filtered={needle !== ""} chart={chart} onAddField={onAddField} />
+          <FieldGroup title="Measures" columns={measures} filtered={needle !== ""} chart={chart} onAddField={onAddField} />
           <CalculatedFieldsSection
             report={report}
             reportPath={reportPath}
@@ -186,11 +189,13 @@ function FieldGroup({
   title,
   columns,
   filtered,
+  chart,
   onAddField,
 }: {
   title: string;
   columns: ColumnView[];
   filtered: boolean;
+  chart?: ChartType;
   onAddField: (column: ColumnView, target: FieldTarget) => void;
 }) {
   const [open, setOpen] = useState(true);
@@ -250,7 +255,7 @@ function FieldGroup({
                   </option>
                   {SLOTS.map((slot) => (
                     <option key={slot.key} value={slot.key}>
-                      {slot.label}
+                      {chart ? slotInfo(chart, slot.key).label : slot.label}
                     </option>
                   ))}
                   <option value="filter">Filters</option>

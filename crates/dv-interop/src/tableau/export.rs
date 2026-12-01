@@ -484,7 +484,27 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
     let table_chart = visual.chart == ChartType::Table;
     // A pie and a KPI card have empty shelves in Tableau: the fields are on Color and Angle,
     // or on Text.
-    let shelfless = matches!(visual.chart, ChartType::Pie | ChartType::Kpi);
+    // A treemap too: its field is on Color and its measure on Size.
+    let shelfless = matches!(visual.chart, ChartType::Pie | ChartType::Kpi | ChartType::Treemap);
+    match visual.chart {
+        ChartType::Combo => warnings.push(format!(
+            "combo chart '{}' has both measures on Rows; in Tableau set the second to Line and choose Dual Axis",
+            visual.title
+        )),
+        ChartType::Boxplot => warnings.push(format!(
+            "box plot '{}' became a dot plot; add Box Plot from Tableau's Analytics pane",
+            visual.title
+        )),
+        ChartType::Waterfall => warnings.push(format!(
+            "waterfall '{}' became a bar chart; in Tableau add a running total and use the Gantt Bar mark",
+            visual.title
+        )),
+        ChartType::Kpi if visual.options.gauge => warnings.push(format!(
+            "gauge '{}' became a number; Tableau has no gauge mark",
+            visual.title
+        )),
+        _ => {}
+    }
     let (cols, rows): (Vec<Entry>, Vec<Entry>) = if table_chart {
         (
             Vec::new(),
@@ -496,6 +516,12 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
         (
             visual.encodings.y.iter().map(|n| entry_for(n)).collect(),
             visual.encodings.x.iter().map(|n| entry_for(n)).collect(),
+        )
+    } else if visual.chart == ChartType::Combo {
+        // Both measures on Rows, one pane each, as before choosing Dual Axis in Tableau.
+        (
+            visual.encodings.x.iter().map(|n| entry_for(n)).collect(),
+            visual.encodings.y.iter().chain(&visual.encodings.size).map(|n| entry_for(n)).collect(),
         )
     } else {
         (
@@ -512,6 +538,8 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
     let (color, size, wedge, text) = match visual.chart {
         ChartType::Pie => (&visual.encodings.x, &None, &visual.encodings.y, &None),
         ChartType::Kpi => (&None, &None, &None, &visual.encodings.y),
+        ChartType::Treemap => (&visual.encodings.x, &visual.encodings.y, &None, &None),
+        ChartType::Combo => (&None, &None, &None, &None),
         _ => (&visual.encodings.color, &visual.encodings.size, &None, &None),
     };
     for (tag, name) in [("color", color), ("size", size), ("wedge-size", wedge), ("text", text)] {
@@ -550,7 +578,9 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
     }
 
     let mark = match visual.chart {
-        ChartType::Bar | ChartType::Histogram => "Bar",
+        ChartType::Bar | ChartType::Histogram | ChartType::Combo | ChartType::Waterfall => "Bar",
+        ChartType::Treemap => "Square",
+        ChartType::Boxplot => "Circle",
         ChartType::Line => "Line",
         ChartType::Area => "Area",
         ChartType::Pie => "Pie",

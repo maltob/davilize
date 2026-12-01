@@ -24,8 +24,68 @@ pub fn chart_summary(rendered: &Rendered) -> String {
         ChartType::Scatter => scatter(rendered),
         ChartType::Heatmap => heatmap(rendered),
         ChartType::Table => table(rendered),
+        ChartType::Treemap => categorical(rendered, "Treemap", "tile", "tiles"),
+        ChartType::Combo => combo(rendered),
+        ChartType::Waterfall => waterfall(rendered),
+        ChartType::Boxplot => boxplot(rendered),
     };
     cap(&text)
+}
+
+/// Bars and a line: both measures by the category, with the bars' highest and lowest.
+fn combo(rendered: &Rendered) -> String {
+    let enc = &rendered.encodings;
+    let mut out = categorical(rendered, "Combo chart", "category", "categories");
+    if let Some(line) = &enc.size {
+        out = out.replacen(" by ", &format!(" (bars) and {line} (line) by "), 1);
+    }
+    out
+}
+
+/// The steps of a waterfall, the biggest rise and fall, and where it ends.
+fn waterfall(rendered: &Rendered) -> String {
+    let enc = &rendered.encodings;
+    let mut out = categorical(rendered, "Waterfall chart", "step", "steps");
+    if let (Some(x), Some(y)) = (&enc.x, &enc.y) {
+        let total: f64 = crate::layout::pairs(&rendered.table, x, y).iter().map(|p| p.1).sum();
+        out.push_str(&format!(" Total: {}.", fmt_number(total)));
+    }
+    out
+}
+
+/// How many groups a box plot has and the range of the medians.
+fn boxplot(rendered: &Rendered) -> String {
+    let enc = &rendered.encodings;
+    let y_name = name_or(&enc.y, "value");
+    let Some(y) = &enc.y else {
+        return format!("Box plot of {y_name}.");
+    };
+    let values = match &enc.x {
+        Some(x) => crate::layout::pairs(&rendered.table, x, y),
+        None => crate::layout::pairs(&rendered.table, y, y).into_iter().map(|(_, v)| (String::new(), v)).collect(),
+    };
+    let stats = crate::layout::box_stats(&values);
+    let mut out = match &enc.x {
+        Some(x) => format!("Box plot: {y_name} by {x}. {}.", count(stats.len(), "group", "groups")),
+        None => format!("Box plot of {y_name}."),
+    };
+    if let (Some(lo), Some(hi)) = (
+        stats.iter().min_by(|a, b| a.median.total_cmp(&b.median)),
+        stats.iter().max_by(|a, b| a.median.total_cmp(&b.median)),
+    ) {
+        if enc.x.is_some() && stats.len() > 1 {
+            out.push_str(&format!(
+                " Highest median: {} {}, lowest: {} {}.",
+                hi.label,
+                fmt_number(hi.median),
+                lo.label,
+                fmt_number(lo.median)
+            ));
+        } else {
+            out.push_str(&format!(" Median {}.", fmt_number(hi.median)));
+        }
+    }
+    out
 }
 
 /// Bar and line charts: the y measure by the x category, with the highest and lowest values.
@@ -114,10 +174,15 @@ fn histogram(rendered: &Rendered) -> String {
 fn kpi(rendered: &Rendered) -> String {
     let table = &rendered.table;
     let enc = &rendered.encodings;
-    let value = column(table, enc.y.as_deref())
-        .and_then(|i| table.rows.first().map(|row| cell_text(row.get(i))))
-        .unwrap_or_default();
-    format!("{}: {value}.", name_or(&enc.y, "Value"))
+    let cell = column(table, enc.y.as_deref()).and_then(|i| table.rows.first().and_then(|row| row.get(i)));
+    let value = cell.map(|c| cell_text(Some(c))).unwrap_or_default();
+    let mut out = format!("{}: {value}.", name_or(&enc.y, "Value"));
+    if rendered.options.gauge {
+        if let Some(Cell::Number(n)) = cell {
+            out.push_str(&format!(" Gauge to {}.", fmt_number(rendered.options.gauge_end(*n))));
+        }
+    }
+    out
 }
 
 fn table(rendered: &Rendered) -> String {

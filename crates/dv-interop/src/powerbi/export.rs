@@ -397,9 +397,44 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
             put(b, "Y", &enc.y, &mut roles, &mut used);
             if visual.options.donut { "donutChart" } else { "pieChart" }
         }
+        ChartType::Kpi if visual.options.gauge => {
+            put(b, "Y", &enc.y, &mut roles, &mut used);
+            if visual.options.gauge_max.is_some() {
+                b.warn(format!(
+                    "gauge '{}': set its maximum in Power BI's Gauge axis format options",
+                    visual.id
+                ));
+            }
+            "gauge"
+        }
         ChartType::Kpi => {
             put(b, "Values", &enc.y, &mut roles, &mut used);
             "card"
+        }
+        ChartType::Combo => {
+            put(b, "Category", &enc.x, &mut roles, &mut used);
+            put(b, "Y", &enc.y, &mut roles, &mut used);
+            put(b, "Y2", &enc.size, &mut roles, &mut used);
+            "lineClusteredColumnComboChart"
+        }
+        ChartType::Treemap => {
+            put(b, "Group", &enc.x, &mut roles, &mut used);
+            put(b, "Values", &enc.y, &mut roles, &mut used);
+            "treemap"
+        }
+        ChartType::Waterfall => {
+            put(b, "Category", &enc.x, &mut roles, &mut used);
+            put(b, "Y", &enc.y, &mut roles, &mut used);
+            "waterfallChart"
+        }
+        ChartType::Boxplot => {
+            b.warn(format!(
+                "box plot '{}' became a column chart of totals; Power BI has no built-in box plot (add one from AppSource)",
+                visual.id
+            ));
+            put(b, "Category", &enc.x, &mut roles, &mut used);
+            put(b, "Y", &enc.y, &mut roles, &mut used);
+            "clusteredColumnChart"
         }
         ChartType::Scatter => {
             put(b, "X", &enc.x, &mut roles, &mut used);
