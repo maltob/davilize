@@ -216,10 +216,10 @@ fn line(
     if let Some(color) = &channels.color {
         encoding.insert("color".into(), encode(color));
     }
-    if !area {
-        if let Some(shape) = channels.color.as_ref().and_then(shape_encoding) {
-            encoding.insert("shape".into(), shape);
-        }
+    if !area
+        && let Some(shape) = channels.color.as_ref().and_then(shape_encoding)
+    {
+        encoding.insert("shape".into(), shape);
     }
     let mut mark = json!({"type": kind, "tooltip": true});
     if area {

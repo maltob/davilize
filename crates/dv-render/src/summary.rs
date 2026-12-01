@@ -177,10 +177,10 @@ fn kpi(rendered: &Rendered) -> String {
     let cell = column(table, enc.y.as_deref()).and_then(|i| table.rows.first().and_then(|row| row.get(i)));
     let value = cell.map(|c| cell_text(Some(c))).unwrap_or_default();
     let mut out = format!("{}: {value}.", name_or(&enc.y, "Value"));
-    if rendered.options.gauge {
-        if let Some(Cell::Number(n)) = cell {
-            out.push_str(&format!(" Gauge to {}.", fmt_number(rendered.options.gauge_end(*n))));
-        }
+    if rendered.options.gauge
+        && let Some(Cell::Number(n)) = cell
+    {
+        out.push_str(&format!(" Gauge to {}.", fmt_number(rendered.options.gauge_end(*n))));
     }
     out
 }

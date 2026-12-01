@@ -2,7 +2,7 @@
 
 A local-first business intelligence tool in the spirit of Tableau and Power BI. A Rust engine does the work, a desktop app (Tauri + React) is the designer, and a command-line tool refreshes the same reports headlessly, so a report built in the app can run on a schedule with no GUI.
 
-Status: early (version 0.2). It works end to end on the paths listed below, but several parts have not been verified against real services. See [Status](#status).
+Status: early (version 0.3). It works end to end on the paths listed below, but several parts have not been verified against real services. See [Status](#status).
 
 ## What it does
 

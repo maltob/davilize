@@ -987,8 +987,7 @@ fn pie_groups_small_slices_as_other() {
 #[test]
 fn kpi_shows_one_big_number() {
     let data = batch(vec![("sum_revenue", Arc::new(Float64Array::from(vec![1234.5])) as ArrayRef)]);
-    let mut e = Encodings::default();
-    e.y = Some("sum_revenue".into());
+    let e = Encodings { y: Some("sum_revenue".into()), ..Default::default() };
     let rendered = prepare(&visual("k", ChartType::Kpi, e), &[data]).unwrap();
     assert_eq!(rendered.spec["layer"][0]["mark"]["type"], "text");
     assert!(svg::render(&rendered).unwrap().contains(">1234.5<"));
@@ -1089,8 +1088,7 @@ fn boxplot_uses_raw_values() {
 #[test]
 fn kpi_gauge_fills_a_half_circle_up_to_the_value() {
     let data = batch(vec![("total", Arc::new(Float64Array::from(vec![73.0])) as ArrayRef)]);
-    let mut e = Encodings::default();
-    e.y = Some("total".into());
+    let e = Encodings { y: Some("total".into()), ..Default::default() };
     let v = with_options(visual("g", ChartType::Kpi, e), dv_core::ChartOptions { gauge: true, ..Default::default() });
     let rendered = prepare(&v, &[data]).unwrap();
     let arc = &rendered.spec["layer"][0];
