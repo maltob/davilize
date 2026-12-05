@@ -24,6 +24,15 @@ pub const CDN_VEGA_LITE: &str =
 pub const CDN_VEGA_EMBED: &str =
     "https://cdn.jsdelivr.net/npm/vega-embed@7.3.0/build/vega-embed.min.js";
 
+/// Subresource Integrity hashes of the CDN scripts above, so a tampered CDN copy is not run.
+/// Change them with the URLs: `curl -sL <url> | openssl dgst -sha384 -binary | openssl base64 -A`.
+pub const SRI_VEGA: &str =
+    "sha384-VKdcJr3ZaBIJMbVcopTAI/JEuUkSY6qnwVu9iLuw0DnQ9gQ1JjsfZJhXFQAgNi43";
+pub const SRI_VEGA_LITE: &str =
+    "sha384-pV2l7nzmyxZh02knvUH7N8zvtyCYsYiGt+SsE/emG/dFiBI6G0YJZFZ2FzEX72P3";
+pub const SRI_VEGA_EMBED: &str =
+    "sha384-Muy1QRxYFeNrA1zShc1KtN4OfipkR/61gt+HWqN57c1Zxu3Oe16TsilsruVVjfKL";
+
 /// Rows shown in the collapsed data table under each chart. The rest are left out.
 pub const DATA_TABLE_ROWS: usize = 200;
 
@@ -353,9 +362,9 @@ function mergeConfig(target, source) {
 fn library_tags(scripts: &Scripts<'_>) -> Result<String, RenderError> {
     match scripts {
         Scripts::Cdn => Ok(format!(
-            "<script src=\"{CDN_VEGA}\"></script>\n\
-<script src=\"{CDN_VEGA_LITE}\"></script>\n\
-<script src=\"{CDN_VEGA_EMBED}\"></script>\n"
+            "<script src=\"{CDN_VEGA}\" integrity=\"{SRI_VEGA}\" crossorigin=\"anonymous\"></script>\n\
+<script src=\"{CDN_VEGA_LITE}\" integrity=\"{SRI_VEGA_LITE}\" crossorigin=\"anonymous\"></script>\n\
+<script src=\"{CDN_VEGA_EMBED}\" integrity=\"{SRI_VEGA_EMBED}\" crossorigin=\"anonymous\"></script>\n"
         )),
         Scripts::Inline {
             vega,

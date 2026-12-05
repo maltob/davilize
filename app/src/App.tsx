@@ -856,7 +856,7 @@ export default function App() {
             const name = e.target.value;
             changeReport("Rename report", (current) => ({ ...current, name }), "report-name");
           }}
-          className="w-44 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm hover:border-border focus-visible:border-accent focus-visible:outline-none"
+          className="w-44 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm hover:border-border focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
         />
         {reportDirty && <span className="text-xs text-muted">Unsaved changes</span>}
         {busy && (
@@ -1162,7 +1162,7 @@ export default function App() {
                             value={draft.title}
                             placeholder={autoTitle(draft)}
                             onChange={(e) => updateDraft((v) => ({ ...v, title: e.target.value }))}
-                            className="w-full truncate rounded-md border border-transparent bg-transparent px-1 py-0.5 text-base font-semibold text-text placeholder:text-text hover:border-border focus:border-accent focus:outline-none"
+                            className="w-full truncate rounded-md border border-transparent bg-transparent px-1 py-0.5 text-base font-semibold text-text placeholder:text-text hover:border-border focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
                           />
                           {render.result && (
                             <p className="px-1 text-2xs text-muted">

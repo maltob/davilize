@@ -227,7 +227,9 @@ export function MarksCard({
                 className={`relative flex min-h-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md border text-center text-2xs font-medium focus-within:outline-2 focus-within:outline-accent ${
                   checked
                     ? "border-accent bg-accent/10 text-accent"
-                    : `border-transparent hover:bg-surface-2 hover:text-text ${cannot ? "text-muted/50" : "text-muted"}`
+                    : // A type that cannot draw these fields keeps readable text (WCAG 1.4.3); only its
+                      // icon is dimmed, and a dashed outline marks it.
+                      `text-muted hover:bg-surface-2 hover:text-text ${cannot ? "border-dashed border-border" : "border-transparent"}`
                 }`}
               >
                 {suits && (
@@ -247,7 +249,9 @@ export function MarksCard({
                   }}
                   className="sr-only"
                 />
-                <ChartIcon chart={chart.value as ChartType} />
+                <span className={cannot && !checked ? "opacity-50" : undefined}>
+                  <ChartIcon chart={chart.value as ChartType} />
+                </span>
                 {chart.label}
               </label>
             );

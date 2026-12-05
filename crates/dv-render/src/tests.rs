@@ -266,6 +266,9 @@ fn html_escapes_titles_and_keeps_data_out_of_markup() {
     // Three library tags and one inline block: exactly four closing tags.
     assert_eq!(page.matches("</script>").count(), 4);
     assert!(page.contains("cdn.jsdelivr.net/npm/vega@6.4.0"));
+    // Every CDN script is pinned by an integrity hash.
+    assert_eq!(page.matches("integrity=\"sha384-").count(), 3);
+    assert_eq!(page.matches("crossorigin=\"anonymous\"").count(), 3);
     assert_eq!(escape_html("'"), "&#x27;");
 }
 

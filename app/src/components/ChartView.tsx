@@ -23,6 +23,27 @@ function readColours(): ChartColours {
 }
 
 /**
+ * A number that changes whenever the light or dark theme changes (the system setting, or a
+ * class or data-theme on <html>), so charts redraw with the new colours instead of keeping
+ * the old theme's text colour on the new background.
+ */
+function useThemeVersion(): number {
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setVersion((v) => v + 1);
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    media.addEventListener("change", bump);
+    const observer = new MutationObserver(bump);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
+    return () => {
+      media.removeEventListener("change", bump);
+      observer.disconnect();
+    };
+  }, []);
+  return version;
+}
+
+/**
  * Stretches a single-view chart across its card. Faceted and concatenated charts keep the width
  * dv-render gave them, because "container" width does not apply to them.
  */
@@ -82,6 +103,7 @@ export function ChartView({
   const isTable = useMemo(() => isTableSpec(spec), [spec]);
   const summary = useMemo(() => chartSummary(spec), [spec]);
   const drawn = !isTable && !showTable;
+  const theme = useThemeVersion();
 
   useEffect(() => {
     const element = host.current;
@@ -102,7 +124,7 @@ export function ChartView({
       current = false;
       result?.finalize();
     };
-  }, [spec, drawn]);
+  }, [spec, drawn, theme]);
 
   return (
     <div className="flex flex-col gap-2">
