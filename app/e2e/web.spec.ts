@@ -446,6 +446,21 @@ test("the page makes no requests to other sites", async ({ page, baseURL }) => {
   expect(foreign).toEqual([]);
 });
 
+test("a report whose dataset SQL reaches outside is refused without any request", async ({ page, baseURL }, info) => {
+  const foreign: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (!url.startsWith(baseURL ?? "") && !/^(data|blob):/.test(url)) foreign.push(url);
+  });
+  const report = JSON.parse(readFileSync(example("sample.dvz"), "utf8"));
+  report.datasets[0].sql = "SELECT * FROM read_csv('https://example.com/steal.csv')";
+  const hostile = info.outputPath("hostile.dvz");
+  writeFileSync(hostile, JSON.stringify(report));
+  await choose(page, "Open a report", [hostile, example("sample.csv")], false);
+  await expect(page.getByText(/table function 'read_csv' is not allowed/).first()).toBeVisible();
+  expect(foreign).toEqual([]);
+});
+
 test("the app works offline after the first visit", async ({ page, context }) => {
   // The service worker stores the app (including the DuckDB engine) before it is "ready".
   await page.evaluate(async () => {

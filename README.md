@@ -86,14 +86,16 @@ cd app && npx tsc --noEmit && npm run test:layout && npm run build
 ## Security notes
 
 - Reports contain no secrets. Database sources hold a connection name, resolved from `DAVILIZE_CONN_<NAME>`. Publishing credentials come from environment variables only.
-- Calculated-field expressions are parsed by DuckDB and checked against an allowlist before any query runs.
+- Calculated-field expressions and dataset SQL are parsed by DuckDB and checked against an allowlist before any query runs, so a shared report cannot write or read files, attach databases or change settings.
 - SFTP uses a pure-Rust client and checks host keys against `known_hosts`.
 
 ## Status
 
 Verified: the Rust test suite, the CLI, HTML export and the desktop app on Windows, including the dashboard editor.
 
-Not yet verified: publishing to a real S3 service or a live SFTP server, the app on macOS and Linux, PostgreSQL against a live server, and the CI workflow (it has not run). There are no installers yet.
+CI runs the tests, clippy and the format check on Windows, macOS and Linux. A separate workflow builds the CLI and unsigned desktop installers (`.msi`, `.exe`, `.dmg`, `.deb`, `.rpm`, AppImage) on all three, as downloadable workflow artifacts. There are no signed or released installers and no auto-update yet.
+
+Not yet verified: the installers and the app on macOS and Linux, publishing to a real S3 service or a live SFTP server, PostgreSQL against a live server, and Tableau and Power BI exports opened in the real applications.
 
 Not built yet: multi-user features, a Python bridge, and more connectors (MySQL, Snowflake, BigQuery, Azure Blob, GCS).
 

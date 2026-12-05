@@ -18,7 +18,7 @@ use crate::SqlError;
 pub const MAX_EXPRESSION_CHARS: usize = 2000;
 
 /// Deepest syntax tree accepted (guards the recursive walk).
-const MAX_DEPTH: usize = 200;
+pub(crate) const MAX_DEPTH: usize = 200;
 
 /// Scalar functions allowed in calculated fields, by DuckDB's lowercase name.
 /// Excluded on purpose: anything that reads outside the row (table functions,
@@ -280,7 +280,7 @@ fn check_tree(root: &Value) -> Result<(), String> {
     walk(&projections[0], 0)
 }
 
-fn empty_or_null(value: &Value) -> bool {
+pub(crate) fn empty_or_null(value: &Value) -> bool {
     value.is_null() || value.as_array().is_some_and(Vec::is_empty)
 }
 
@@ -335,7 +335,7 @@ fn check_node(class: &str, node: &Value) -> Result<(), String> {
 
 /// CAST targets. Only built-in scalar types: `'text' AS attach` and similar
 /// spellings then fail here instead of being read as something else.
-fn check_type(node: &Value) -> Result<(), String> {
+pub(crate) fn check_type(node: &Value) -> Result<(), String> {
     let name = node["type_name"].as_str().unwrap_or("");
     let qualified = |key: &str| node[key].as_str().is_some_and(|s| !s.is_empty());
     if qualified("catalog") || qualified("schema") {

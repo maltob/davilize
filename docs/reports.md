@@ -37,6 +37,14 @@ A dataset is a named relation over one source. Without `sql` or `joins` it expos
   "calculated_fields": [ ... ] }
 ```
 
+Reports may come from other people, so a dataset's `sql` is checked before it runs, in the desktop app, the CLI and the web version. DuckDB parses it, and the syntax tree must be:
+
+- exactly one `SELECT` query (joins, `WITH`, subqueries, `UNION`, `GROUP BY` and window functions are fine);
+- reading only the report's sources and earlier datasets, its own CTEs, and a database source's tables as `"source"."table"`;
+- using only the calculated-field functions (below), plus aggregates (`count`, `sum`, `avg`, `min`, `max`, `median`, `stddev`, `quantile_cont`, `string_agg`, ...), window functions (`row_number`, `rank`, `lag`, `lead`, ...), `current_date`, `now` and `regexp_*`.
+
+Refused, with an error naming the dataset: other statements (`COPY`, `ATTACH`, `INSTALL`, `SET`, ...), table functions (`read_csv`, `read_text`, `glob`, ...), file paths used as tables, catalog-qualified or system tables, `getenv`, `current_setting`, parameters and recursive CTEs. The full list is in `crates/dv-sql/src/query.rs`.
+
 ### Joins
 
 A dataset can join its source to other relations. `joins` is a list, applied in order. Each join combines the rows so far (the left side) with `with`, a source or an earlier dataset in the report.

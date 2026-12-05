@@ -11,6 +11,8 @@ mod database;
 mod error;
 #[cfg(test)]
 mod join_tests;
+#[cfg(test)]
+mod query_tests;
 pub mod sql;
 
 use std::cell::RefCell;
@@ -274,6 +276,33 @@ impl Engine {
         Ok(())
     }
 
+    /// Checks a dataset's own SQL before it runs: one SELECT over the report's relations
+    /// and allowed functions only (see [`dv_sql::query`]). A shared report must not be
+    /// able to write or read files, attach databases or change settings.
+    fn check_dataset_sql(&self, dataset: &str, sql: &str) -> Result<(), EngineError> {
+        dv_sql::query::precheck(dataset, sql)?;
+        let text: String = self
+            .conn
+            .query_row(&dv_sql::query::parse_query(sql), [], |row| row.get(0))?;
+        let mut known = dv_sql::query::Known {
+            schemas: self
+                .database_sources
+                .borrow()
+                .iter()
+                .map(|s| s.to_ascii_lowercase())
+                .collect(),
+            ..Default::default()
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT table_name FROM information_schema.tables              WHERE table_catalog = current_database() AND table_schema = 'main'",
+        )?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for name in names {
+            known.relations.insert(name?.to_ascii_lowercase());
+        }
+        Ok(dv_sql::query::verify(dataset, &text, &known)?)
+    }
+
     /// Loads one of the fixed DuckDB extensions, installing it on first use.
     ///
     /// Installs are serialised across the process with [`EXTENSION_INSTALL`]: two engines
@@ -319,7 +348,10 @@ impl Engine {
             self.join_base(dataset)?
         } else {
             match &dataset.sql {
-                Some(sql) => sql.clone(),
+                Some(sql) => {
+                    self.check_dataset_sql(&dataset.name, sql)?;
+                    sql.clone()
+                }
                 None if self.database_sources.borrow().contains(&dataset.source) => {
                     return Err(EngineError::InvalidSpec(format!(
                         "dataset '{}' needs an sql query: database source '{}' exposes several tables",

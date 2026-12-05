@@ -12,6 +12,8 @@ interface DvWasm {
   dataset_layers(datasetJson: string, baseSql: string, baseColumnsJson: string): string;
   calc_parse_query(field: string, expression: string): string;
   calc_verify(field: string, serialized: string): string;
+  query_parse_query(dataset: string, sql: string): string;
+  query_verify(dataset: string, serialized: string, relationsJson: string, schemasJson: string): string;
   calc_friendly_reason(raw: string): string;
   infer_types(samples: string): string;
   compile_visual(

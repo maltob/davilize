@@ -11,6 +11,7 @@
 
 pub mod calc;
 pub mod infer;
+pub mod query;
 
 use std::collections::HashSet;
 

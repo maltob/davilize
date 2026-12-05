@@ -251,6 +251,28 @@ class WebEngine {
     unwrap(w.calc_verify(name, String(parsed.getChildAt(0).get(0))));
   }
 
+  /**
+   * Checks a dataset's own SQL: one SELECT over the report's relations and allowed
+   * functions only, so a shared report cannot read other files or reach the network.
+   */
+  private async checkDatasetSql(name: string, sql: string): Promise<void> {
+    const w = await wasm();
+    const parse = unwrap<{ sql: string }>(w.query_parse_query(name, sql)).sql;
+    const parsed = await this.run(parse);
+    const tables = await this.run(
+      "SELECT table_name FROM information_schema.tables WHERE table_catalog = current_database() AND table_schema = 'main'",
+    );
+    const relations: string[] = [];
+    for (let i = 0; i < tables.numRows; i++) relations.push(String(tables.getChildAt(0).get(i)));
+    const verdict = w.query_verify(
+      name,
+      String(parsed.getChildAt(0).get(0)),
+      JSON.stringify(relations),
+      JSON.stringify([...this.databaseSources]),
+    );
+    unwrap(verdict);
+  }
+
   /** The SELECT for a dataset, checked: joins, custom SQL, calculated fields. */
   private async datasetBody(dataset: Dataset): Promise<string> {
     const w = await wasm();
@@ -273,6 +295,7 @@ class WebEngine {
         );
       }
     }
+    if (dataset.sql && joins.length === 0) await this.checkDatasetSql(dataset.name, dataset.sql);
     if (joins.length > 0) {
       for (const relation of new Set([dataset.source, ...joins.map((j) => j.with)])) {
         const described = await this.describeOrNull(`SELECT * FROM ${quote(relation)}`);

@@ -24,6 +24,13 @@ export function duck(): Promise<Duck> {
       const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), new Worker(worker));
       await db.instantiate(engine);
       const conn = await db.connect();
+      // Extensions DuckDB loads on demand (json, for json_serialize_sql in the SQL checks) come
+      // from this site, not extensions.duckdb.org: the page makes no requests to other sites and
+      // works offline. The files live in public/duckdb-extensions/<version>/wasm_eh/, copied from
+      // extensions.duckdb.org; when @duckdb/duckdb-wasm moves to a new DuckDB version, add that
+      // version's folder (the e2e test "the page makes no requests to other sites" catches a miss).
+      const repository = new URL("duckdb-extensions", document.baseURI).href;
+      await conn.query(`SET custom_extension_repository = '${repository.replace(/'/g, "''")}'`);
       return { db, conn, arrow, duckdb };
     })().finally(() => setEngineStarting(false));
   }

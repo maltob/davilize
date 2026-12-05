@@ -210,6 +210,37 @@ pub fn calc_verify(field: &str, serialized: &str) -> String {
     })
 }
 
+/// The SQL that asks DuckDB to parse a dataset's own query; its single text result goes
+/// to [`query_verify`].
+#[wasm_bindgen]
+pub fn query_parse_query(dataset: &str, sql: &str) -> String {
+    respond(|| {
+        dv_sql::query::precheck(dataset, sql).map_err(|e| e.to_string())?;
+        Ok(json!({ "sql": dv_sql::query::parse_query(sql) }))
+    })
+}
+
+/// Checks the parse tree of a dataset query. `relations_json` lists the relations it may
+/// read and `schemas_json` the database sources' schemas, both as JSON string arrays.
+#[wasm_bindgen]
+pub fn query_verify(
+    dataset: &str,
+    serialized: &str,
+    relations_json: &str,
+    schemas_json: &str,
+) -> String {
+    respond(|| {
+        let relations: Vec<String> = parse("relations", relations_json)?;
+        let schemas: Vec<String> = parse("schemas", schemas_json)?;
+        let known = dv_sql::query::Known {
+            relations: relations.iter().map(|r| r.to_ascii_lowercase()).collect(),
+            schemas: schemas.iter().map(|s| s.to_ascii_lowercase()).collect(),
+        };
+        dv_sql::query::verify(dataset, serialized, &known).map_err(|e| e.to_string())?;
+        Ok(json!({}))
+    })
+}
+
 /// A DuckDB error about a calculated field, reworded for the report author.
 #[wasm_bindgen]
 pub fn calc_friendly_reason(raw: &str) -> String {
