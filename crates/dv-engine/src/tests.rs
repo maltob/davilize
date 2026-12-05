@@ -99,12 +99,13 @@ fn first_count(engine: &Engine, sql: &str) -> i64 {
 /// Creates a SQLite file with two tables through DuckDB's sqlite extension.
 /// Needs the extension, which DuckDB downloads on first use.
 fn sqlite_fixture(path: &Path) {
-    // Tests run in parallel, and several installing the extension at once race on the same file
-    // in ~/.duckdb (a rename that fails with "Access is denied" on Windows). Install one at a time.
-    static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Tests run in parallel, and installs race on the same file in ~/.duckdb (a rename that
+    // fails with "Access is denied" on Windows). Share the engine's lock so one runs at a time.
     let maker = duckdb::Connection::open_in_memory().unwrap();
     {
-        let _one_at_a_time = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = crate::EXTENSION_INSTALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         maker.execute_batch("INSTALL sqlite; LOAD sqlite;").expect(
             "creating the SQLite fixture needs the DuckDB sqlite extension (network on first use)",
         );

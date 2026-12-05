@@ -68,6 +68,9 @@ pub struct Engine {
     calculated: RefCell<HashMap<String, HashSet<String>>>,
 }
 
+/// Held while installing a DuckDB extension; see [`Engine::load_extension`].
+pub(crate) static EXTENSION_INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Engine {
     /// Opens a new in-memory engine.
     pub fn new() -> Result<Self, EngineError> {
@@ -272,6 +275,10 @@ impl Engine {
     }
 
     /// Loads one of the fixed DuckDB extensions, installing it on first use.
+    ///
+    /// Installs are serialised across the process with [`EXTENSION_INSTALL`]: two engines
+    /// installing at once race on the same file in ~/.duckdb, and on Windows the loser's
+    /// rename fails with "Access is denied".
     fn load_extension(&self, name: &'static str) -> Result<(), EngineError> {
         if self.extensions.borrow().contains(name) {
             return Ok(());
@@ -281,6 +288,7 @@ impl Engine {
             .conn
             .execute_batch(&format!("LOAD {name}"))
             .or_else(|_| {
+                let _one_at_a_time = EXTENSION_INSTALL.lock().unwrap_or_else(|e| e.into_inner());
                 self.conn
                     .execute_batch(&format!("INSTALL {name}; LOAD {name};"))
             });
