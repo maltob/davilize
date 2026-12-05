@@ -47,7 +47,10 @@ fn waterfall(rendered: &Rendered) -> String {
     let enc = &rendered.encodings;
     let mut out = categorical(rendered, "Waterfall chart", "step", "steps");
     if let (Some(x), Some(y)) = (&enc.x, &enc.y) {
-        let total: f64 = crate::layout::pairs(&rendered.table, x, y).iter().map(|p| p.1).sum();
+        let total: f64 = crate::layout::pairs(&rendered.table, x, y)
+            .iter()
+            .map(|p| p.1)
+            .sum();
         out.push_str(&format!(" Total: {}.", fmt_number(total)));
     }
     out
@@ -62,11 +65,17 @@ fn boxplot(rendered: &Rendered) -> String {
     };
     let values = match &enc.x {
         Some(x) => crate::layout::pairs(&rendered.table, x, y),
-        None => crate::layout::pairs(&rendered.table, y, y).into_iter().map(|(_, v)| (String::new(), v)).collect(),
+        None => crate::layout::pairs(&rendered.table, y, y)
+            .into_iter()
+            .map(|(_, v)| (String::new(), v))
+            .collect(),
     };
     let stats = crate::layout::box_stats(&values);
     let mut out = match &enc.x {
-        Some(x) => format!("Box plot: {y_name} by {x}. {}.", count(stats.len(), "group", "groups")),
+        Some(x) => format!(
+            "Box plot: {y_name} by {x}. {}.",
+            count(stats.len(), "group", "groups")
+        ),
         None => format!("Box plot of {y_name}."),
     };
     if let (Some(lo), Some(hi)) = (
@@ -166,7 +175,11 @@ fn histogram(rendered: &Rendered) -> String {
     let x_name = name_or(&enc.x, "value");
     let mut out = format!("Histogram of {x_name}.");
     if let Some((lo, hi)) = range(table, column(table, enc.x.as_deref())) {
-        out.push_str(&format!(" Values from {} to {}.", fmt_number(lo), fmt_number(hi)));
+        out.push_str(&format!(
+            " Values from {} to {}.",
+            fmt_number(lo),
+            fmt_number(hi)
+        ));
     }
     out
 }
@@ -174,13 +187,17 @@ fn histogram(rendered: &Rendered) -> String {
 fn kpi(rendered: &Rendered) -> String {
     let table = &rendered.table;
     let enc = &rendered.encodings;
-    let cell = column(table, enc.y.as_deref()).and_then(|i| table.rows.first().and_then(|row| row.get(i)));
+    let cell =
+        column(table, enc.y.as_deref()).and_then(|i| table.rows.first().and_then(|row| row.get(i)));
     let value = cell.map(|c| cell_text(Some(c))).unwrap_or_default();
     let mut out = format!("{}: {value}.", name_or(&enc.y, "Value"));
     if rendered.options.gauge
         && let Some(Cell::Number(n)) = cell
     {
-        out.push_str(&format!(" Gauge to {}.", fmt_number(rendered.options.gauge_end(*n))));
+        out.push_str(&format!(
+            " Gauge to {}.",
+            fmt_number(rendered.options.gauge_end(*n))
+        ));
     }
     out
 }

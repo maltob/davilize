@@ -4,9 +4,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use dv_core::{
-    Aggregate, CalculatedField, ChartOptions, ChartType, Dashboard, DashboardItem, Dataset, Encodings,
-    FileFormat, Filter, FilterOp, FilterScope, Join, JoinKey, JoinKind, Measure, Report, Sort,
-    Orientation, SortDirection, Source, SourceKind, Stack, Visual,
+    Aggregate, CalculatedField, ChartOptions, ChartType, Dashboard, DashboardItem, Dataset,
+    Encodings, FileFormat, Filter, FilterOp, FilterScope, Join, JoinKey, JoinKind, Measure,
+    Orientation, Report, Sort, SortDirection, Source, SourceKind, Stack, Visual,
 };
 use serde_json::Value;
 
@@ -653,15 +653,37 @@ enum Kind {
 
 fn visual_kind(visual_type: &str, title: &str, warnings: &mut Vec<String>) -> Option<Kind> {
     Some(match visual_type {
-        "clusteredColumnChart" => Kind::Bar { horizontal: false, stack: Stack::Grouped },
-        "stackedColumnChart" => Kind::Bar { horizontal: false, stack: Stack::Stacked },
-        "hundredPercentStackedColumnChart" => Kind::Bar { horizontal: false, stack: Stack::Percent },
-        "barChart" | "clusteredBarChart" => Kind::Bar { horizontal: true, stack: Stack::Grouped },
-        "stackedBarChart" => Kind::Bar { horizontal: true, stack: Stack::Stacked },
-        "hundredPercentStackedBarChart" => Kind::Bar { horizontal: true, stack: Stack::Percent },
+        "clusteredColumnChart" => Kind::Bar {
+            horizontal: false,
+            stack: Stack::Grouped,
+        },
+        "stackedColumnChart" => Kind::Bar {
+            horizontal: false,
+            stack: Stack::Stacked,
+        },
+        "hundredPercentStackedColumnChart" => Kind::Bar {
+            horizontal: false,
+            stack: Stack::Percent,
+        },
+        "barChart" | "clusteredBarChart" => Kind::Bar {
+            horizontal: true,
+            stack: Stack::Grouped,
+        },
+        "stackedBarChart" => Kind::Bar {
+            horizontal: true,
+            stack: Stack::Stacked,
+        },
+        "hundredPercentStackedBarChart" => Kind::Bar {
+            horizontal: true,
+            stack: Stack::Percent,
+        },
         "lineChart" => Kind::Line,
-        "areaChart" | "stackedAreaChart" => Kind::Area { stack: Stack::Stacked },
-        "hundredPercentStackedAreaChart" => Kind::Area { stack: Stack::Percent },
+        "areaChart" | "stackedAreaChart" => Kind::Area {
+            stack: Stack::Stacked,
+        },
+        "hundredPercentStackedAreaChart" => Kind::Area {
+            stack: Stack::Percent,
+        },
         "pieChart" => Kind::Pie { donut: false },
         "donutChart" => Kind::Pie { donut: true },
         "card" | "cardVisual" | "kpi" => Kind::Card,
@@ -673,7 +695,10 @@ fn visual_kind(visual_type: &str, title: &str, warnings: &mut Vec<String>) -> Op
             warnings.push(format!(
                 "visual '{title}' ({visual_type}) was imported as a bar chart"
             ));
-            Kind::Bar { horizontal: false, stack: Stack::Grouped }
+            Kind::Bar {
+                horizontal: false,
+                stack: Stack::Grouped,
+            }
         }
         "scatterChart" => Kind::Scatter,
         "tableEx" | "table" => Kind::Table,

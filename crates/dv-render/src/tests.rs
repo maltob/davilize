@@ -872,14 +872,20 @@ fn horizontal_bars_swap_the_axes() {
         orientation: Some(dv_core::Orientation::Horizontal),
         ..Default::default()
     };
-    let v = with_options(visual("h", ChartType::Bar, enc("region", "total_revenue")), options);
+    let v = with_options(
+        visual("h", ChartType::Bar, enc("region", "total_revenue")),
+        options,
+    );
     let rendered = prepare(&v, &[regions()]).unwrap();
     assert_eq!(rendered.spec["encoding"]["y"]["field"], "region");
     assert_eq!(rendered.spec["encoding"]["x"]["field"], "total_revenue");
     // The SVG draws them across too: every bar starts at the plot's left edge and is
     // shorter than it is wide, and the category names sit at the left, right-aligned.
     let svg = svg::render(&rendered).unwrap();
-    let bars: Vec<&str> = svg.lines().filter(|l| l.starts_with("<rect x=\"160.00\"")).collect();
+    let bars: Vec<&str> = svg
+        .lines()
+        .filter(|l| l.starts_with("<rect x=\"160.00\""))
+        .collect();
     assert!(!bars.is_empty(), "{svg}");
     for bar in bars {
         let attr = |name: &str| -> f64 {
@@ -888,17 +894,30 @@ fn horizontal_bars_swap_the_axes() {
         };
         assert!(attr("width") > attr("height"), "{bar}");
     }
-    assert!(svg.contains("text-anchor=\"end\" fill=\"#616e7c\">North<"), "{svg}");
+    assert!(
+        svg.contains("text-anchor=\"end\" fill=\"#616e7c\">North<"),
+        "{svg}"
+    );
 }
 
 #[test]
 fn svg_stacks_areas_with_a_series() {
     let mut e = enc("region", "revenue");
     e.color = Some("product".into());
-    let flat = svg::render(&prepare(&visual("a", ChartType::Area, e.clone()), &[sales_by_product()]).unwrap()).unwrap();
+    let flat = svg::render(
+        &prepare(
+            &visual("a", ChartType::Area, e.clone()),
+            &[sales_by_product()],
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let percent = with_options(
         visual("p", ChartType::Area, e),
-        dv_core::ChartOptions { stack: Some(dv_core::Stack::Percent), ..Default::default() },
+        dv_core::ChartOptions {
+            stack: Some(dv_core::Stack::Percent),
+            ..Default::default()
+        },
     );
     let full = svg::render(&prepare(&percent, &[sales_by_product()]).unwrap()).unwrap();
     // Stacked areas are opaque bands; 100% areas reach the top of a 0–1 axis.
@@ -910,12 +929,19 @@ fn svg_stacks_areas_with_a_series() {
 fn bar_stacking_follows_the_option() {
     let mut e = enc("region", "revenue");
     e.color = Some("product".into());
-    let stacked = prepare(&visual("s", ChartType::Bar, e.clone()), &[sales_by_product()]).unwrap();
+    let stacked = prepare(
+        &visual("s", ChartType::Bar, e.clone()),
+        &[sales_by_product()],
+    )
+    .unwrap();
     assert_eq!(stacked.spec["encoding"]["y"]["stack"], "zero");
 
     let grouped = with_options(
         visual("g", ChartType::Bar, e.clone()),
-        dv_core::ChartOptions { stack: Some(dv_core::Stack::Grouped), ..Default::default() },
+        dv_core::ChartOptions {
+            stack: Some(dv_core::Stack::Grouped),
+            ..Default::default()
+        },
     );
     let spec = prepare(&grouped, &[sales_by_product()]).unwrap().spec;
     assert_eq!(spec["encoding"]["y"]["stack"], Value::Null);
@@ -923,7 +949,10 @@ fn bar_stacking_follows_the_option() {
 
     let percent = with_options(
         visual("p", ChartType::Bar, e),
-        dv_core::ChartOptions { stack: Some(dv_core::Stack::Percent), ..Default::default() },
+        dv_core::ChartOptions {
+            stack: Some(dv_core::Stack::Percent),
+            ..Default::default()
+        },
     );
     let rendered = prepare(&percent, &[sales_by_product()]).unwrap();
     assert_eq!(rendered.spec["encoding"]["y"]["stack"], "normalize");
@@ -936,7 +965,10 @@ fn bar_stacking_follows_the_option() {
 fn bar_labels_add_a_text_layer() {
     let v = with_options(
         visual("l", ChartType::Bar, enc("region", "total_revenue")),
-        dv_core::ChartOptions { labels: true, ..Default::default() },
+        dv_core::ChartOptions {
+            labels: true,
+            ..Default::default()
+        },
     );
     let spec = prepare(&v, &[regions()]).unwrap().spec;
     assert_eq!(spec["layer"][1]["mark"]["type"], "text");
@@ -947,7 +979,11 @@ fn bar_labels_add_a_text_layer() {
 fn legend_can_move_below_or_be_hidden() {
     let v = with_options(
         visual("b", ChartType::Line, enc("region", "total_revenue")),
-        dv_core::ChartOptions { legend: Some(dv_core::LegendPosition::None), hide_points: true, ..Default::default() },
+        dv_core::ChartOptions {
+            legend: Some(dv_core::LegendPosition::None),
+            hide_points: true,
+            ..Default::default()
+        },
     );
     let spec = prepare(&v, &[regions()]).unwrap().spec;
     assert_eq!(spec["config"]["legend"]["disable"], true);
@@ -973,7 +1009,10 @@ fn pie_groups_small_slices_as_other() {
     ]);
     let v = with_options(
         visual("pie", ChartType::Pie, enc("name", "total")),
-        dv_core::ChartOptions { donut: true, ..Default::default() },
+        dv_core::ChartOptions {
+            donut: true,
+            ..Default::default()
+        },
     );
     let rendered = prepare(&v, &[data]).unwrap();
     assert_eq!(rendered.spec["mark"]["type"], "arc");
@@ -986,8 +1025,14 @@ fn pie_groups_small_slices_as_other() {
 
 #[test]
 fn kpi_shows_one_big_number() {
-    let data = batch(vec![("sum_revenue", Arc::new(Float64Array::from(vec![1234.5])) as ArrayRef)]);
-    let e = Encodings { y: Some("sum_revenue".into()), ..Default::default() };
+    let data = batch(vec![(
+        "sum_revenue",
+        Arc::new(Float64Array::from(vec![1234.5])) as ArrayRef,
+    )]);
+    let e = Encodings {
+        y: Some("sum_revenue".into()),
+        ..Default::default()
+    };
     let rendered = prepare(&visual("k", ChartType::Kpi, e), &[data]).unwrap();
     assert_eq!(rendered.spec["layer"][0]["mark"]["type"], "text");
     assert!(svg::render(&rendered).unwrap().contains(">1234.5<"));
@@ -997,12 +1042,21 @@ fn kpi_shows_one_big_number() {
 #[test]
 fn histogram_bins_values_weighted_by_their_counts() {
     let data = batch(vec![
-        ("age", Arc::new(Int64Array::from(vec![1, 2, 9, 10])) as ArrayRef),
-        ("count_age", Arc::new(Int64Array::from(vec![5, 5, 1, 1])) as ArrayRef),
+        (
+            "age",
+            Arc::new(Int64Array::from(vec![1, 2, 9, 10])) as ArrayRef,
+        ),
+        (
+            "count_age",
+            Arc::new(Int64Array::from(vec![5, 5, 1, 1])) as ArrayRef,
+        ),
     ]);
     let v = with_options(
         visual("hist", ChartType::Histogram, enc("age", "count_age")),
-        dv_core::ChartOptions { bins: Some(2), ..Default::default() },
+        dv_core::ChartOptions {
+            bins: Some(2),
+            ..Default::default()
+        },
     );
     let rendered = prepare(&v, &[data]).unwrap();
     assert_eq!(rendered.spec["encoding"]["x"]["bin"]["maxbins"], 2);
@@ -1024,9 +1078,18 @@ fn options_are_left_out_of_the_file_when_default() {
 /// Profit steps for a waterfall, and a second measure for a combo's line.
 fn profit_steps() -> RecordBatch {
     batch(vec![
-        ("step", Arc::new(StringArray::from(vec!["Sales", "Costs", "Tax"])) as ArrayRef),
-        ("amount", Arc::new(Float64Array::from(vec![100.0, -40.0, -15.0])) as ArrayRef),
-        ("margin", Arc::new(Float64Array::from(vec![0.5, 0.2, 0.1])) as ArrayRef),
+        (
+            "step",
+            Arc::new(StringArray::from(vec!["Sales", "Costs", "Tax"])) as ArrayRef,
+        ),
+        (
+            "amount",
+            Arc::new(Float64Array::from(vec![100.0, -40.0, -15.0])) as ArrayRef,
+        ),
+        (
+            "margin",
+            Arc::new(Float64Array::from(vec![0.5, 0.2, 0.1])) as ArrayRef,
+        ),
     ])
 }
 
@@ -1042,13 +1105,24 @@ fn combo_draws_bars_and_a_line_on_its_own_axis() {
     assert_eq!(spec["resolve"]["scale"]["y"], "independent");
     let svg = svg::render(&rendered).unwrap();
     assert_eq!(svg.matches("<polyline").count(), 1, "{svg}");
-    assert_eq!(svg.matches("<rect").count(), 4, "background and three bars: {svg}");
-    assert!(crate::chart_summary(&rendered).starts_with("Combo chart: amount (bars) and margin (line) by step."));
+    assert_eq!(
+        svg.matches("<rect").count(),
+        4,
+        "background and three bars: {svg}"
+    );
+    assert!(
+        crate::chart_summary(&rendered)
+            .starts_with("Combo chart: amount (bars) and margin (line) by step.")
+    );
 }
 
 #[test]
 fn waterfall_floats_each_step_and_ends_with_a_total() {
-    let rendered = prepare(&visual("w", ChartType::Waterfall, enc("step", "amount")), &[profit_steps()]).unwrap();
+    let rendered = prepare(
+        &visual("w", ChartType::Waterfall, enc("step", "amount")),
+        &[profit_steps()],
+    )
+    .unwrap();
     let rows = rendered.spec["data"]["values"].as_array().unwrap();
     assert_eq!(rows.len(), 4);
     assert_eq!(rows[1]["__start"], 100.0);
@@ -1057,17 +1131,28 @@ fn waterfall_floats_each_step_and_ends_with_a_total() {
     assert_eq!(rows[3]["__end"], 45.0);
     assert_eq!(rendered.spec["encoding"]["y2"]["field"], "__end");
     let svg = svg::render(&rendered).unwrap();
-    assert_eq!(svg.matches("fill=\"#c2453d\"").count(), 2, "two falls: {svg}");
+    assert_eq!(
+        svg.matches("fill=\"#c2453d\"").count(),
+        2,
+        "two falls: {svg}"
+    );
     assert!(crate::chart_summary(&rendered).ends_with("Total: 45."));
 }
 
 #[test]
 fn treemap_tiles_carry_their_rows() {
-    let rendered = prepare(&visual("t", ChartType::Treemap, enc("region", "total_revenue")), &[regions()]).unwrap();
+    let rendered = prepare(
+        &visual("t", ChartType::Treemap, enc("region", "total_revenue")),
+        &[regions()],
+    )
+    .unwrap();
     let rows = rendered.spec["data"]["values"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["region"], "North");
-    assert!(rows[0]["__x1"].as_f64().unwrap() > 0.5, "the larger tile takes most of the width");
+    assert!(
+        rows[0]["__x1"].as_f64().unwrap() > 0.5,
+        "the larger tile takes most of the width"
+    );
     let svg = svg::render(&rendered).unwrap();
     assert!(svg.contains(">North<") && svg.contains(">150<"), "{svg}");
 }
@@ -1075,10 +1160,20 @@ fn treemap_tiles_carry_their_rows() {
 #[test]
 fn boxplot_uses_raw_values() {
     let data = batch(vec![
-        ("region", Arc::new(StringArray::from(vec!["N", "N", "N", "N", "S", "S"])) as ArrayRef),
-        ("revenue", Arc::new(Float64Array::from(vec![1.0, 2.0, 3.0, 40.0, 5.0, 7.0])) as ArrayRef),
+        (
+            "region",
+            Arc::new(StringArray::from(vec!["N", "N", "N", "N", "S", "S"])) as ArrayRef,
+        ),
+        (
+            "revenue",
+            Arc::new(Float64Array::from(vec![1.0, 2.0, 3.0, 40.0, 5.0, 7.0])) as ArrayRef,
+        ),
     ]);
-    let rendered = prepare(&visual("b", ChartType::Boxplot, enc("region", "revenue")), &[data]).unwrap();
+    let rendered = prepare(
+        &visual("b", ChartType::Boxplot, enc("region", "revenue")),
+        &[data],
+    )
+    .unwrap();
     assert_eq!(rendered.spec["mark"]["type"], "boxplot");
     let svg = svg::render(&rendered).unwrap();
     assert_eq!(svg.matches("<circle").count(), 1, "40 is an outlier: {svg}");
@@ -1087,13 +1182,28 @@ fn boxplot_uses_raw_values() {
 
 #[test]
 fn kpi_gauge_fills_a_half_circle_up_to_the_value() {
-    let data = batch(vec![("total", Arc::new(Float64Array::from(vec![73.0])) as ArrayRef)]);
-    let e = Encodings { y: Some("total".into()), ..Default::default() };
-    let v = with_options(visual("g", ChartType::Kpi, e), dv_core::ChartOptions { gauge: true, ..Default::default() });
+    let data = batch(vec![(
+        "total",
+        Arc::new(Float64Array::from(vec![73.0])) as ArrayRef,
+    )]);
+    let e = Encodings {
+        y: Some("total".into()),
+        ..Default::default()
+    };
+    let v = with_options(
+        visual("g", ChartType::Kpi, e),
+        dv_core::ChartOptions {
+            gauge: true,
+            ..Default::default()
+        },
+    );
     let rendered = prepare(&v, &[data]).unwrap();
     let arc = &rendered.spec["layer"][0];
     assert_eq!(arc["mark"]["type"], "arc");
-    assert_eq!(arc["transform"][2]["calculate"], "clamp(datum[\"total\"], 0, 100)");
+    assert_eq!(
+        arc["transform"][2]["calculate"],
+        "clamp(datum[\"total\"], 0, 100)"
+    );
     let svg = svg::render(&rendered).unwrap();
     assert_eq!(svg.matches("<path").count(), 2, "track and fill: {svg}");
     assert!(svg.contains(">100<"));

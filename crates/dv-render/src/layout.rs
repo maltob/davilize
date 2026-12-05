@@ -63,7 +63,9 @@ pub fn treemap(values: &[f64], aspect: f64) -> Vec<Tile> {
     let worst = |row: &[usize], side: f64| -> f64 {
         let areas: Vec<f64> = row.iter().map(|&i| values[i] * scale).collect();
         let sum: f64 = areas.iter().sum();
-        let (max, min) = areas.iter().fold((0.0f64, f64::MAX), |(a, b), v| (a.max(*v), b.min(*v)));
+        let (max, min) = areas
+            .iter()
+            .fold((0.0f64, f64::MAX), |(a, b), v| (a.max(*v), b.min(*v)));
         let s2 = side * side;
         (s2 * max / (sum * sum)).max(sum * sum / (s2 * min))
     };
@@ -87,7 +89,13 @@ pub fn treemap(values: &[f64], aspect: f64) -> Vec<Tile> {
             let mut cy = y;
             for &i in &row {
                 let len = values[i] * scale / thick;
-                tiles.push(Tile { index: i, x0: x, y0: cy, x1: x + thick, y1: cy + len });
+                tiles.push(Tile {
+                    index: i,
+                    x0: x,
+                    y0: cy,
+                    x1: x + thick,
+                    y1: cy + len,
+                });
                 cy += len;
             }
             x += thick;
@@ -97,7 +105,13 @@ pub fn treemap(values: &[f64], aspect: f64) -> Vec<Tile> {
             let mut cx = x;
             for &i in &row {
                 let len = values[i] * scale / thick;
-                tiles.push(Tile { index: i, x0: cx, y0: y, x1: cx + len, y1: y + thick });
+                tiles.push(Tile {
+                    index: i,
+                    x0: cx,
+                    y0: y,
+                    x1: cx + len,
+                    y1: y + thick,
+                });
                 cx += len;
             }
             y += thick;
@@ -151,12 +165,26 @@ pub fn waterfall(values: &[(String, f64)]) -> Vec<Step> {
         .map(|(label, delta)| {
             let start = running;
             running += delta;
-            let kind = if *delta < 0.0 { StepKind::Decrease } else { StepKind::Increase };
-            Step { label: label.clone(), start, end: running, kind }
+            let kind = if *delta < 0.0 {
+                StepKind::Decrease
+            } else {
+                StepKind::Increase
+            };
+            Step {
+                label: label.clone(),
+                start,
+                end: running,
+                kind,
+            }
         })
         .collect();
     if !steps.is_empty() {
-        steps.push(Step { label: WATERFALL_TOTAL.into(), start: 0.0, end: running, kind: StepKind::Total });
+        steps.push(Step {
+            label: WATERFALL_TOTAL.into(),
+            start: 0.0,
+            end: running,
+            kind: StepKind::Total,
+        });
     }
     steps
 }
@@ -199,7 +227,15 @@ pub fn box_stats(values: &[(String, f64)]) -> Vec<BoxStats> {
             let low = vs.iter().find(inside).copied().unwrap_or(q1);
             let high = vs.iter().rev().find(inside).copied().unwrap_or(q3);
             let outliers = vs.iter().filter(|v| !inside(v)).copied().collect();
-            BoxStats { label, low, q1, median, q3, high, outliers }
+            BoxStats {
+                label,
+                low,
+                q1,
+                median,
+                q3,
+                high,
+                outliers,
+            }
         })
         .collect()
 }
@@ -224,8 +260,13 @@ mod tests {
 
     #[test]
     fn waterfall_runs_up_and_down_then_totals() {
-        let steps = waterfall(&[("Sales".into(), 10.0), ("Costs".into(), -4.0), ("Tax".into(), -1.0)]);
-        let ends: Vec<(f64, f64, StepKind)> = steps.iter().map(|s| (s.start, s.end, s.kind)).collect();
+        let steps = waterfall(&[
+            ("Sales".into(), 10.0),
+            ("Costs".into(), -4.0),
+            ("Tax".into(), -1.0),
+        ]);
+        let ends: Vec<(f64, f64, StepKind)> =
+            steps.iter().map(|s| (s.start, s.end, s.kind)).collect();
         assert_eq!(
             ends,
             vec![
@@ -239,8 +280,10 @@ mod tests {
 
     #[test]
     fn box_stats_find_quartiles_and_outliers() {
-        let values: Vec<(String, f64)> =
-            [1.0, 2.0, 3.0, 4.0, 5.0, 100.0].iter().map(|v| ("a".to_string(), *v)).collect();
+        let values: Vec<(String, f64)> = [1.0, 2.0, 3.0, 4.0, 5.0, 100.0]
+            .iter()
+            .map(|v| ("a".to_string(), *v))
+            .collect();
         let stats = &box_stats(&values)[0];
         assert_eq!((stats.q1, stats.median, stats.q3), (2.25, 3.5, 4.75));
         assert_eq!((stats.low, stats.high), (1.0, 5.0));
@@ -254,7 +297,10 @@ mod tests {
         assert_eq!(o.gauge_end(180.0), 200.0);
         assert_eq!(o.gauge_end(2100.0), 2500.0);
         assert_eq!(o.gauge_end(0.0), 1.0);
-        let set = dv_core::ChartOptions { gauge_max: Some(80.0), ..Default::default() };
+        let set = dv_core::ChartOptions {
+            gauge_max: Some(80.0),
+            ..Default::default()
+        };
         assert_eq!(set.gauge_end(73.0), 80.0);
     }
 }

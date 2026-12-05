@@ -147,7 +147,10 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
         }
     }
     let tops: Vec<f64> = points.iter().zip(&bases).map(|(p, b)| p.y + b).collect();
-    let (y_lo, y_hi) = domain(tops.iter().copied(), matches!(kind, ChartType::Bar | ChartType::Area));
+    let (y_lo, y_hi) = domain(
+        tops.iter().copied(),
+        matches!(kind, ChartType::Bar | ChartType::Area),
+    );
     let (y_start, y_end, y_ticks) = nice_ticks(y_lo, y_hi, 5);
     let (x_start, x_end, x_ticks) = if linear_x {
         let (lo, hi) = domain(points.iter().map(|p| p.x), false);
@@ -174,7 +177,8 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
     };
     let band = (plot.right - plot.left) / categories.len().max(1) as f64;
     // Bars across: values run left to right and categories top to bottom.
-    let across_px = |v: f64| plot.left + (v - y_start) / (y_end - y_start) * (plot.right - plot.left);
+    let across_px =
+        |v: f64| plot.left + (v - y_start) / (y_end - y_start) * (plot.right - plot.left);
     let across_band = (plot.bottom - plot.top) / categories.len().max(1) as f64;
     let across_center = |i: f64| plot.top + (i + 0.5) * across_band;
 
@@ -223,12 +227,20 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
     match kind {
         ChartType::Bar => {
             let grouped = stack == Stack::Grouped;
-            let n_series = if grouped { series.len().max(1) as f64 } else { 1.0 };
+            let n_series = if grouped {
+                series.len().max(1) as f64
+            } else {
+                1.0
+            };
             let bar_width = band * 0.8 / n_series;
             for (p, base) in points.iter().zip(&bases) {
                 if horizontal {
                     let bar_height = across_band * 0.8 / n_series;
-                    let slot = if grouped { p.series.unwrap_or(0) as f64 } else { 0.0 };
+                    let slot = if grouped {
+                        p.series.unwrap_or(0) as f64
+                    } else {
+                        0.0
+                    };
                     let top = across_center(p.x) - across_band * 0.4 + slot * bar_height;
                     let start = across_px(*base);
                     let end = across_px(p.y + base);
@@ -242,7 +254,11 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
                     continue;
                 }
                 let cat_center = x_px(p.x);
-                let slot = if grouped { p.series.unwrap_or(0) as f64 } else { 0.0 };
+                let slot = if grouped {
+                    p.series.unwrap_or(0) as f64
+                } else {
+                    0.0
+                };
                 let left = cat_center - band * 0.4 + slot * bar_width;
                 let baseline = y_px(*base);
                 let top = y_px(p.y + base).min(baseline);
@@ -280,7 +296,9 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
                     let floor: Vec<String> = line
                         .iter()
                         .rev()
-                        .map(|(p, base)| format!("{:.2},{:.2}", x_px(p.x), y_px(base.clamp(y_start, y_end))))
+                        .map(|(p, base)| {
+                            format!("{:.2},{:.2}", x_px(p.x), y_px(base.clamp(y_start, y_end)))
+                        })
                         .collect();
                     let opacity = if stack == Stack::Grouped { 0.35 } else { 0.75 };
                     out.push_str(&format!(
@@ -374,7 +392,11 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
         }
     }
     // Axis titles: bars across have the value along the bottom and the category up the side.
-    let (bottom_title, side_title) = if horizontal { (&y.name, &x.name) } else { (&x.name, &y.name) };
+    let (bottom_title, side_title) = if horizontal {
+        (&y.name, &x.name)
+    } else {
+        (&x.name, &y.name)
+    };
     out.push_str(&format!(
         "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n",
         (plot.left + plot.right) / 2.0,
@@ -446,7 +468,11 @@ fn render_pie(rendered: &Rendered) -> Result<String, RenderError> {
     let mut values: Vec<(String, f64)> = table
         .rows
         .iter()
-        .filter_map(|row| number(get(row, yi)).filter(|v| *v > 0.0).map(|v| (label(get(row, xi)), v)))
+        .filter_map(|row| {
+            number(get(row, yi))
+                .filter(|v| *v > 0.0)
+                .map(|v| (label(get(row, xi)), v))
+        })
         .collect();
     values.sort_by(|a, b| b.1.total_cmp(&a.1));
     let keep = crate::vegalite::PIE_SLICES;
@@ -462,10 +488,16 @@ fn render_pie(rendered: &Rendered) -> Result<String, RenderError> {
     let inner = if rendered.options.donut { r / 2.0 } else { 0.0 };
     let mut angle = -std::f64::consts::FRAC_PI_2;
     for (i, (_, v)) in values.iter().enumerate() {
-        let sweep = if total > 0.0 { v / total * std::f64::consts::TAU } else { 0.0 };
+        let sweep = if total > 0.0 {
+            v / total * std::f64::consts::TAU
+        } else {
+            0.0
+        };
         let colour = PALETTE[i % PALETTE.len()];
         if sweep >= std::f64::consts::TAU - 1e-9 {
-            out.push_str(&format!("<circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{r:.2}\" fill=\"{colour}\"/>\n"));
+            out.push_str(&format!(
+                "<circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{r:.2}\" fill=\"{colour}\"/>\n"
+            ));
         } else {
             let end = angle + sweep;
             let large = if sweep > std::f64::consts::PI { 1 } else { 0 };
@@ -478,7 +510,9 @@ fn render_pie(rendered: &Rendered) -> Result<String, RenderError> {
         angle += sweep;
     }
     if inner > 0.0 {
-        out.push_str(&format!("<circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{inner:.2}\" fill=\"#ffffff\"/>\n"));
+        out.push_str(&format!(
+            "<circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{inner:.2}\" fill=\"#ffffff\"/>\n"
+        ));
     }
     let lx = cx + r + 60.0;
     for (i, (name, v)) in values.iter().enumerate() {
@@ -695,11 +729,21 @@ fn render_combo(rendered: &Rendered) -> Result<String, RenderError> {
     let y = required(&rendered.id, "combo", "y", &channels.y)?;
     let line = required(&rendered.id, "combo", "size", &channels.size)?;
     let table = &rendered.table;
-    let (xi, yi, li) = (table.column_index(&x.name), table.column_index(&y.name), table.column_index(&line.name));
+    let (xi, yi, li) = (
+        table.column_index(&x.name),
+        table.column_index(&y.name),
+        table.column_index(&line.name),
+    );
     let rows: Vec<(String, Option<f64>, Option<f64>)> = table
         .rows
         .iter()
-        .map(|row| (label(get(row, xi)), number(get(row, yi)), number(get(row, li))))
+        .map(|row| {
+            (
+                label(get(row, xi)),
+                number(get(row, yi)),
+                number(get(row, li)),
+            )
+        })
         .collect();
     let categories: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
     let plot = category_plot(true);
@@ -710,7 +754,15 @@ fn render_combo(rendered: &Rendered) -> Result<String, RenderError> {
     let bar_px = value_scale(&plot, bar_start, bar_end);
     let line_px = value_scale(&plot, line_start, line_end);
     let mut out = open_svg(&rendered.title);
-    category_frame(&mut out, &plot, &categories, &bar_ticks, &bar_px, &x.name, &y.name);
+    category_frame(
+        &mut out,
+        &plot,
+        &categories,
+        &bar_ticks,
+        &bar_px,
+        &x.name,
+        &y.name,
+    );
     let n = rows.len();
     for (i, (_, bar, _)) in rows.iter().enumerate() {
         let Some(v) = bar else { continue };
@@ -731,13 +783,18 @@ fn render_combo(rendered: &Rendered) -> Result<String, RenderError> {
         .filter_map(|(i, r)| Some((category_band(&plot, n, i).0, line_px(r.2?))))
         .collect();
     let colour = crate::vegalite::COMBO_LINE;
-    let coords: Vec<String> = points.iter().map(|(px, py)| format!("{px:.2},{py:.2}")).collect();
+    let coords: Vec<String> = points
+        .iter()
+        .map(|(px, py)| format!("{px:.2},{py:.2}"))
+        .collect();
     out.push_str(&format!(
         "<polyline points=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"2\"/>\n",
         coords.join(" ")
     ));
     for (px, py) in &points {
-        out.push_str(&format!("<circle cx=\"{px:.2}\" cy=\"{py:.2}\" r=\"3\" fill=\"{colour}\"/>\n"));
+        out.push_str(&format!(
+            "<circle cx=\"{px:.2}\" cy=\"{py:.2}\" r=\"3\" fill=\"{colour}\"/>\n"
+        ));
     }
     // The line's own axis, on the right.
     out.push_str(&format!(
@@ -770,7 +827,10 @@ fn render_boxplot(rendered: &Rendered) -> Result<String, RenderError> {
     let table = &rendered.table;
     let values: Vec<(String, f64)> = match &channels.x {
         Some(x) => crate::layout::pairs(table, &x.name, &y.name),
-        None => crate::layout::pairs(table, &y.name, &y.name).into_iter().map(|(_, v)| (String::new(), v)).collect(),
+        None => crate::layout::pairs(table, &y.name, &y.name)
+            .into_iter()
+            .map(|(_, v)| (String::new(), v))
+            .collect(),
     };
     let stats = crate::layout::box_stats(&values);
     let plot = category_plot(false);
@@ -826,7 +886,11 @@ fn render_treemap(rendered: &Rendered) -> Result<String, RenderError> {
     let table = &rendered.table;
     let (xi, yi) = (table.column_index(&x.name), table.column_index(&y.name));
     let names: Vec<String> = table.rows.iter().map(|row| label(get(row, xi))).collect();
-    let values: Vec<f64> = table.rows.iter().map(|row| number(get(row, yi)).unwrap_or(0.0)).collect();
+    let values: Vec<f64> = table
+        .rows
+        .iter()
+        .map(|row| number(get(row, yi)).unwrap_or(0.0))
+        .collect();
     let (left, top, width, height) = (LEFT / 2.0, TOP, WIDTH - LEFT, HEIGHT - TOP - 24.0);
     let tiles = crate::layout::treemap(&values, width / height);
     let mut out = open_svg(&rendered.title);

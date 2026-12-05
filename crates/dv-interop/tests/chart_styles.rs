@@ -43,7 +43,10 @@ fn styled_report() -> Report {
     kpi.chart = ChartType::Kpi;
     kpi.dimensions.clear();
     kpi.sort = None;
-    kpi.encodings = Encodings { y: kpi.encodings.y.clone(), ..Default::default() };
+    kpi.encodings = Encodings {
+        y: kpi.encodings.y.clone(),
+        ..Default::default()
+    };
     kpi.options.legend = Some(LegendPosition::None);
     visuals.push(kpi);
 
@@ -57,12 +60,21 @@ fn trip(format: Format, file: &str) -> (Report, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join(file);
     export(&report, &examples(), format, &target).unwrap();
-    let imported = import(&target, &dir.path().join("imported"), &ImportOptions::default()).unwrap();
+    let imported = import(
+        &target,
+        &dir.path().join("imported"),
+        &ImportOptions::default(),
+    )
+    .unwrap();
     (imported.report, imported.warnings)
 }
 
 fn charts(report: &Report) -> Vec<(ChartType, ChartOptions)> {
-    report.visuals.iter().map(|v| (v.chart, v.options.clone())).collect()
+    report
+        .visuals
+        .iter()
+        .map(|v| (v.chart, v.options.clone()))
+        .collect()
 }
 
 #[test]
@@ -72,7 +84,10 @@ fn styles_round_trip_through_a_power_bi_template() {
     assert_eq!(got.len(), 5, "{got:?} {warnings:?}");
     assert_eq!(got[0].0, ChartType::Bar);
     assert!(got[0].1.horizontal(), "{got:?}");
-    assert_eq!((got[1].0, got[1].1.stack), (ChartType::Bar, Some(Stack::Percent)));
+    assert_eq!(
+        (got[1].0, got[1].1.stack),
+        (ChartType::Bar, Some(Stack::Percent))
+    );
     assert_eq!(got[2].0, ChartType::Area);
     assert_eq!((got[3].0, got[3].1.donut), (ChartType::Pie, true));
     assert_eq!(got[4].0, ChartType::Kpi);
@@ -88,11 +103,18 @@ fn new_types_report() -> Report {
     let mut combo = bar.clone();
     combo.id = "combo".into();
     combo.chart = ChartType::Combo;
-    combo.measures.push(dv_core::Measure { field: "revenue".into(), agg: dv_core::Aggregate::Count, alias: None });
+    combo.measures.push(dv_core::Measure {
+        field: "revenue".into(),
+        agg: dv_core::Aggregate::Count,
+        alias: None,
+    });
     combo.encodings.size = Some("count_revenue".into());
     visuals.push(combo);
 
-    for (id, chart) in [("treemap", ChartType::Treemap), ("waterfall", ChartType::Waterfall)] {
+    for (id, chart) in [
+        ("treemap", ChartType::Treemap),
+        ("waterfall", ChartType::Waterfall),
+    ] {
         let mut v = bar.clone();
         v.id = id.into();
         v.chart = chart;
@@ -104,7 +126,10 @@ fn new_types_report() -> Report {
     gauge.chart = ChartType::Kpi;
     gauge.dimensions.clear();
     gauge.sort = None;
-    gauge.encodings = Encodings { y: gauge.encodings.y.clone(), ..Default::default() };
+    gauge.encodings = Encodings {
+        y: gauge.encodings.y.clone(),
+        ..Default::default()
+    };
     gauge.options.gauge = true;
     visuals.push(gauge);
 
@@ -117,9 +142,17 @@ fn trip_new(format: Format, file: &str) -> (Report, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join(file);
     let exported = export(&new_types_report(), &examples(), format, &target).unwrap();
-    let imported = import(&target, &dir.path().join("imported"), &ImportOptions::default()).unwrap();
+    let imported = import(
+        &target,
+        &dir.path().join("imported"),
+        &ImportOptions::default(),
+    )
+    .unwrap();
     // What changed on the way out, then on the way back in.
-    (imported.report, [exported.warnings, imported.warnings].concat())
+    (
+        imported.report,
+        [exported.warnings, imported.warnings].concat(),
+    )
 }
 
 #[test]
@@ -143,7 +176,10 @@ fn treemaps_round_trip_through_tableau_and_the_rest_say_what_changed() {
     assert_eq!(got[1].0, ChartType::Treemap, "{:?}", back.visuals[1]);
     assert_eq!(back.visuals[1].encodings.x.as_deref(), Some("region"));
     let said = |word: &str| warnings.iter().any(|w| w.contains(word));
-    assert!(said("Dual Axis") && said("Gantt") && said("gauge"), "{warnings:?}");
+    assert!(
+        said("Dual Axis") && said("Gantt") && said("gauge"),
+        "{warnings:?}"
+    );
 }
 
 #[test]

@@ -485,7 +485,10 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
     // A pie and a KPI card have empty shelves in Tableau: the fields are on Color and Angle,
     // or on Text.
     // A treemap too: its field is on Color and its measure on Size.
-    let shelfless = matches!(visual.chart, ChartType::Pie | ChartType::Kpi | ChartType::Treemap);
+    let shelfless = matches!(
+        visual.chart,
+        ChartType::Pie | ChartType::Kpi | ChartType::Treemap
+    );
     match visual.chart {
         ChartType::Combo => warnings.push(format!(
             "combo chart '{}' has both measures on Rows; in Tableau set the second to Line and choose Dual Axis",
@@ -521,7 +524,13 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
         // Both measures on Rows, one pane each, as before choosing Dual Axis in Tableau.
         (
             visual.encodings.x.iter().map(|n| entry_for(n)).collect(),
-            visual.encodings.y.iter().chain(&visual.encodings.size).map(|n| entry_for(n)).collect(),
+            visual
+                .encodings
+                .y
+                .iter()
+                .chain(&visual.encodings.size)
+                .map(|n| entry_for(n))
+                .collect(),
         )
     } else {
         (
@@ -540,9 +549,19 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
         ChartType::Kpi => (&None, &None, &None, &visual.encodings.y),
         ChartType::Treemap => (&visual.encodings.x, &visual.encodings.y, &None, &None),
         ChartType::Combo => (&None, &None, &None, &None),
-        _ => (&visual.encodings.color, &visual.encodings.size, &None, &None),
+        _ => (
+            &visual.encodings.color,
+            &visual.encodings.size,
+            &None,
+            &None,
+        ),
     };
-    for (tag, name) in [("color", color), ("size", size), ("wedge-size", wedge), ("text", text)] {
+    for (tag, name) in [
+        ("color", color),
+        ("size", size),
+        ("wedge-size", wedge),
+        ("text", text),
+    ] {
         if let Some(name) = name {
             let e = entry_for(name);
             add_dep(&e, &mut deps);

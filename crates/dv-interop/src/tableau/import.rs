@@ -5,9 +5,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use dv_core::{
-    Aggregate, CalculatedField, ChartOptions, ChartType, Dashboard, DashboardItem, Dataset, DbKind, Encodings,
-    FileFormat, Filter, FilterOp, FilterScope, Join, JoinKey, JoinKind, Measure, ParamType,
-    Orientation, Parameter, Report, Sort, SortDirection, Source, SourceKind, Visual,
+    Aggregate, CalculatedField, ChartOptions, ChartType, Dashboard, DashboardItem, Dataset, DbKind,
+    Encodings, FileFormat, Filter, FilterOp, FilterScope, Join, JoinKey, JoinKind, Measure,
+    Orientation, ParamType, Parameter, Report, Sort, SortDirection, Source, SourceKind, Visual,
 };
 use roxmltree::{Document, Node};
 use serde_json::Value;
@@ -1004,7 +1004,12 @@ fn import_worksheet(
         }
         "text" => ChartType::Table,
         // Squares with no shelves, a field on Color and a measure on Size: a treemap.
-        "square" if cols.is_empty() && rows.is_empty() && encodings.color.is_some() && encodings.size.is_some() => {
+        "square"
+            if cols.is_empty()
+                && rows.is_empty()
+                && encodings.color.is_some()
+                && encodings.size.is_some() =>
+        {
             ChartType::Treemap
         }
         "square" => {

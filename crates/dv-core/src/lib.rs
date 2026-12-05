@@ -14,12 +14,12 @@ mod schedule;
 pub use dashboard::{apply_dashboard_filters, check_filter_shape};
 pub use error::CoreError;
 pub use model::{
-    Aggregate, CalculatedField, ChartOptions, ChartType, DASHBOARD_DEFAULT_COLUMNS, DASHBOARD_DEFAULT_ROW_HEIGHT,
-    DASHBOARD_MAX_COLUMNS, DASHBOARD_MAX_ROW_HEIGHT, DASHBOARD_MIN_COLUMNS,
-    DASHBOARD_MIN_ROW_HEIGHT, Dashboard, DashboardItem, Dataset, DbKind, Encodings, FileFormat,
-    Filter, FilterOp, FilterScope, Join, JoinKey, JoinKind, LegendPosition, Limit, Measure,
-    Orientation, ParamRef, ParamType, Stack,
-    Parameter, REPORT_VERSION, Report, Sort, SortDirection, Source, SourceKind, Visual,
+    Aggregate, CalculatedField, ChartOptions, ChartType, DASHBOARD_DEFAULT_COLUMNS,
+    DASHBOARD_DEFAULT_ROW_HEIGHT, DASHBOARD_MAX_COLUMNS, DASHBOARD_MAX_ROW_HEIGHT,
+    DASHBOARD_MIN_COLUMNS, DASHBOARD_MIN_ROW_HEIGHT, Dashboard, DashboardItem, Dataset, DbKind,
+    Encodings, FileFormat, Filter, FilterOp, FilterScope, Join, JoinKey, JoinKind, LegendPosition,
+    Limit, Measure, Orientation, ParamRef, ParamType, Parameter, REPORT_VERSION, Report, Sort,
+    SortDirection, Source, SourceKind, Stack, Visual,
 };
 pub use params::{ParamValues, bind_visual, param_ref, parse_date, resolve_parameters};
 pub use schedule::{

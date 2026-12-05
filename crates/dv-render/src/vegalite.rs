@@ -216,9 +216,7 @@ fn line(
     if let Some(color) = &channels.color {
         encoding.insert("color".into(), encode(color));
     }
-    if !area
-        && let Some(shape) = channels.color.as_ref().and_then(shape_encoding)
-    {
+    if !area && let Some(shape) = channels.color.as_ref().and_then(shape_encoding) {
         encoding.insert("shape".into(), shape);
     }
     let mut mark = json!({"type": kind, "tooltip": true});
@@ -297,7 +295,12 @@ pub const PIE_SLICES: usize = 6;
 
 /// A pie (or donut): one slice per category on x, sized by the measure on y. Categories past
 /// [`PIE_SLICES`] are summed into one "Other" slice, as thin slices cannot be read.
-fn pie(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+fn pie(
+    visual: &Visual,
+    table: &Table,
+    channels: &Channels,
+    title: Value,
+) -> Result<Value, RenderError> {
     let x = required(&visual.id, "pie", "x", &channels.x)?;
     let y = required(&visual.id, "pie", "y", &channels.y)?;
     let mut spec = base(title, rows_json(table, false));
@@ -332,7 +335,12 @@ fn pie(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Res
 
 /// Bars for the measure on y and a line for the measure on size, by the category on x. The
 /// line gets its own axis on the right, as the two measures are often on different scales.
-fn combo(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+fn combo(
+    visual: &Visual,
+    table: &Table,
+    channels: &Channels,
+    title: Value,
+) -> Result<Value, RenderError> {
     let x = required(&visual.id, "combo", "x", &channels.x)?;
     let y = required(&visual.id, "combo", "y", &channels.y)?;
     let line = required(&visual.id, "combo", "size", &channels.size)?;
@@ -358,13 +366,21 @@ pub(crate) const COMBO_BARS: &str = crate::style::PALETTE[1];
 pub(crate) const COMBO_LINE: &str = crate::style::PALETTE[0];
 
 /// A box plot of the raw values on y, one box per category on x (or one box without it).
-fn boxplot(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+fn boxplot(
+    visual: &Visual,
+    table: &Table,
+    channels: &Channels,
+    title: Value,
+) -> Result<Value, RenderError> {
     let y = required(&visual.id, "box plot", "y", &channels.y)?;
     let mut encoding = Map::new();
     if let Some(x) = &channels.x {
         encoding.insert("x".into(), encode_axis(x));
     }
-    encoding.insert("y".into(), json!({"field": y.name, "type": "quantitative", "scale": {"zero": false}}));
+    encoding.insert(
+        "y".into(),
+        json!({"field": y.name, "type": "quantitative", "scale": {"zero": false}}),
+    );
     let mut spec = base(title, rows_json(table, false));
     // Grey whiskers and outliers read on light and dark backgrounds alike.
     spec.insert(
@@ -381,15 +397,25 @@ pub(crate) const TREEMAP_ASPECT: f64 = WIDTH as f64 / HEIGHT as f64;
 
 /// A treemap: one rectangle per category on x, sized by the measure on y. Vega-Lite has no
 /// treemap layout, so the tiles are worked out here and drawn as rectangles on a 0–1 grid.
-fn treemap(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+fn treemap(
+    visual: &Visual,
+    table: &Table,
+    channels: &Channels,
+    title: Value,
+) -> Result<Value, RenderError> {
     let x = required(&visual.id, "treemap", "x", &channels.x)?;
     let y = required(&visual.id, "treemap", "y", &channels.y)?;
     let values: Vec<f64> = table
         .rows
         .iter()
-        .map(|row| crate::layout::number(table.column_index(&y.name).and_then(|i| row.get(i))).unwrap_or(0.0))
+        .map(|row| {
+            crate::layout::number(table.column_index(&y.name).and_then(|i| row.get(i)))
+                .unwrap_or(0.0)
+        })
         .collect();
-    let Value::Array(mut rows) = rows_json(table, false) else { unreachable!() };
+    let Value::Array(mut rows) = rows_json(table, false) else {
+        unreachable!()
+    };
     let tiles = crate::layout::treemap(&values, TREEMAP_ASPECT);
     let mut drawn = Vec::new();
     for tile in tiles {
@@ -401,15 +427,16 @@ fn treemap(visual: &Visual, table: &Table, channels: &Channels, title: Value) ->
             map.insert("__y1".into(), json!(tile.y1));
             map.insert("__xm".into(), json!((tile.x0 + tile.x1) / 2.0));
             map.insert("__ym".into(), json!((tile.y0 + tile.y1) / 2.0));
-            map.insert("__area".into(), json!((tile.x1 - tile.x0) * (tile.y1 - tile.y0)));
+            map.insert(
+                "__area".into(),
+                json!((tile.x1 - tile.x0) * (tile.y1 - tile.y0)),
+            );
         }
         drawn.push(row);
     }
     rows.clear();
     let mut spec = base(title, Value::Array(drawn));
-    let unit = |field: &str, reverse: bool| {
-        json!({"field": field, "type": "quantitative", "axis": null, "scale": {"domain": [0, 1], "nice": false, "reverse": reverse}})
-    };
+    let unit = |field: &str, reverse: bool| json!({"field": field, "type": "quantitative", "axis": null, "scale": {"domain": [0, 1], "nice": false, "reverse": reverse}});
     spec.insert(
         "layer".into(),
         json!([
@@ -433,14 +460,23 @@ pub(crate) const WATERFALL_COLOURS: [&str; 3] = ["#2f8f5b", "#c2453d", "#6b7785"
 
 /// A waterfall: each category's measure moves a running total up or down, and a last bar
 /// shows where it ends. The bars' ends are worked out here.
-fn waterfall(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+fn waterfall(
+    visual: &Visual,
+    table: &Table,
+    channels: &Channels,
+    title: Value,
+) -> Result<Value, RenderError> {
     let x = required(&visual.id, "waterfall", "x", &channels.x)?;
     let y = required(&visual.id, "waterfall", "y", &channels.y)?;
     let steps = crate::layout::waterfall(&crate::layout::pairs(table, &x.name, &y.name));
     let rows: Vec<Value> = steps
         .iter()
         .map(|s| {
-            let delta = if s.kind == crate::layout::StepKind::Total { s.end } else { s.end - s.start };
+            let delta = if s.kind == crate::layout::StepKind::Total {
+                s.end
+            } else {
+                s.end - s.start
+            };
             json!({
                 x.name.clone(): s.label, y.name.clone(): delta,
                 "__start": s.start, "__end": s.end, "__kind": s.kind.label()
@@ -465,7 +501,12 @@ fn waterfall(visual: &Visual, table: &Table, channels: &Channels, title: Value) 
 /// A KPI card: the measure on y as one large number, with its name under it. With several
 /// rows (a field was left on Columns), the first row is shown. With the gauge option, the
 /// number sits in a half-circle dial filled up to it.
-fn kpi(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+fn kpi(
+    visual: &Visual,
+    table: &Table,
+    channels: &Channels,
+    title: Value,
+) -> Result<Value, RenderError> {
     let y = required(&visual.id, "KPI", "y", &channels.y)?;
     if visual.options.gauge {
         return gauge(visual, table, &y, title);
@@ -489,7 +530,11 @@ fn kpi(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Res
 }
 
 /// The value of a gauge, and the end of its dial.
-pub(crate) fn gauge_values(visual_options: &ChartOptions, table: &Table, y: &str) -> (Option<f64>, f64) {
+pub(crate) fn gauge_values(
+    visual_options: &ChartOptions,
+    table: &Table,
+    y: &str,
+) -> (Option<f64>, f64) {
     let value = table
         .rows
         .first()
@@ -502,7 +547,8 @@ fn gauge(visual: &Visual, table: &Table, y: &Field, title: Value) -> Result<Valu
     let (_, end) = gauge_values(&visual.options, table, &y.name);
     let mut spec = base(title, rows_json(table, false));
     spec.insert("height".into(), json!(GAUGE_HEIGHT));
-    let first = json!([{"window": [{"op": "row_number", "as": "__n"}]}, {"filter": "datum.__n == 1"}]);
+    let first =
+        json!([{"window": [{"op": "row_number", "as": "__n"}]}, {"filter": "datum.__n == 1"}]);
     let value = format!("datum[{}]", js_string(&y.name));
     let half = std::f64::consts::FRAC_PI_2;
     spec.insert(
@@ -541,11 +587,19 @@ pub(crate) const GAUGE_TRACK: &str = "#9aa5b1";
 
 /// A histogram: the numeric field on x binned, and the row counts on y added up per bin.
 /// The query groups by the exact value, so one row per distinct value is shipped, not every row.
-fn histogram(visual: &Visual, table: &Table, channels: &Channels, title: Value) -> Result<Value, RenderError> {
+fn histogram(
+    visual: &Visual,
+    table: &Table,
+    channels: &Channels,
+    title: Value,
+) -> Result<Value, RenderError> {
     let x = required(&visual.id, "histogram", "x", &channels.x)?;
     let y = required(&visual.id, "histogram", "y", &channels.y)?;
     let mut spec = base(title, rows_json(table, false));
-    spec.insert("mark".into(), json!({"type": "bar", "tooltip": true, "binSpacing": 1}));
+    spec.insert(
+        "mark".into(),
+        json!({"type": "bar", "tooltip": true, "binSpacing": 1}),
+    );
     spec.insert(
         "encoding".into(),
         json!({

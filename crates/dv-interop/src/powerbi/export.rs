@@ -329,8 +329,8 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
                 && is_measure(&enc.x)
                 && enc.y.is_some()
                 && !is_measure(&enc.y);
-            let horizontal = measure_across
-                || (visual.chart == ChartType::Bar && visual.options.horizontal());
+            let horizontal =
+                measure_across || (visual.chart == ChartType::Bar && visual.options.horizontal());
             if visual.chart == ChartType::Histogram {
                 b.warn(format!(
                     "histogram '{}' became a column chart of counts per value; Power BI bins a field with New group",
@@ -379,7 +379,11 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
                 put(b, "Y", &Some(m.output_name()), &mut roles, &mut used);
             }
             let series = roles.iter().any(|(r, _)| r == "Series");
-            let stack = if series { visual.options.stack() } else { Stack::Grouped };
+            let stack = if series {
+                visual.options.stack()
+            } else {
+                Stack::Grouped
+            };
             match (visual.chart, horizontal, stack) {
                 (ChartType::Line, _, _) => "lineChart",
                 (ChartType::Area, _, Stack::Percent) => "hundredPercentStackedAreaChart",
@@ -395,7 +399,11 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
         ChartType::Pie => {
             put(b, "Category", &enc.x, &mut roles, &mut used);
             put(b, "Y", &enc.y, &mut roles, &mut used);
-            if visual.options.donut { "donutChart" } else { "pieChart" }
+            if visual.options.donut {
+                "donutChart"
+            } else {
+                "pieChart"
+            }
         }
         ChartType::Kpi if visual.options.gauge => {
             put(b, "Y", &enc.y, &mut roles, &mut used);
