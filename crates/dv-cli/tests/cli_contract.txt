@@ -1,0 +1,111 @@
+[davilize]
+command import
+command export
+command inspect
+command run-sql
+command refresh
+command publish
+command param
+command schedule
+command serve
+flag --json
+flag -h, --help
+flag -V, --version
+
+[davilize import]
+arg <FILE>
+flag --json
+flag --out <OUT>
+flag -h, --help
+
+[davilize export]
+arg <REPORT>
+flag --format <FORMAT>
+  values twb, twbx, pbit, pbip, pbix
+flag --json
+flag --out <OUT>
+flag -h, --help
+
+[davilize inspect]
+arg <FILE>
+flag --json
+flag -h, --help
+
+[davilize run-sql]
+arg <INPUT>
+arg <SQL>
+flag --format <FORMAT>
+  values table, csv, json
+flag --json
+flag --param <NAME=VALUE>
+flag -h, --help
+
+[davilize refresh]
+arg <REPORT>
+flag --json
+flag --out <OUT>
+flag --format <FORMAT>
+  values csv, parquet, html, svg, png, pdf, xlsx
+flag --offline
+flag --vendor-dir <DIR>
+flag --param <NAME=VALUE>
+flag -h, --help
+
+[davilize publish]
+arg <REPORT>
+flag --json
+flag --target <URL>
+flag --format <FORMAT>
+  values html, xlsx, png, pdf, csv, parquet
+flag --offline
+flag --vendor-dir <DIR>
+flag --dry-run
+flag --trust-new-host-key
+flag --param <NAME=VALUE>
+flag -h, --help
+
+[davilize param]
+command list
+flag --json
+flag -h, --help
+
+[davilize param list]
+arg <REPORT>
+flag --json
+flag -h, --help
+
+[davilize schedule]
+command list
+command run
+flag --json
+flag -h, --help
+
+[davilize schedule list]
+arg <REPORT>
+flag --count <COUNT>
+flag --json
+flag -h, --help
+
+[davilize schedule run]
+arg <REPORT>
+flag --json
+flag --name <NAME>
+flag --now
+flag --trust-new-host-key
+flag --offline
+flag --vendor-dir <DIR>
+flag -h, --help
+
+[davilize serve]
+arg <DIR>
+flag --json
+flag --port <PORT>
+flag --bind <ADDR>
+flag --refresh <REPORT>
+flag --every <SECONDS>
+flag --format <FORMAT>
+  values csv, parquet, html, svg, png, pdf, xlsx
+flag --offline
+flag --vendor-dir <DIR>
+flag --param <NAME=VALUE>
+flag -h, --help

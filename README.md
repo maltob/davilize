@@ -4,6 +4,8 @@ A local-first business intelligence tool in the spirit of Tableau and Power BI. 
 
 Status: early (version 0.3). It works end to end on the paths listed below, but several parts have not been verified against real services. See [Status](#status).
 
+**Try it in your browser:** <https://maltob.github.io/davilize/>, with no install. Your data stays on your machine; see [Web version](#web-version).
+
 ## What it does
 
 - **Reads data** from CSV, Parquet, Arrow IPC and JSON files, and from SQLite and PostgreSQL databases. Queries run in an embedded DuckDB, which spills to disk, so data larger than memory is fine. Aggregation is pushed down to SQL. Column types come from DuckDB's detection, and text columns in a CSV are also read as numbers or dates when their first 100 values say so (`$1,234.50`, `12%`, `(300)`, `n/a` among numbers, `Jan 5, 2025`); codes with leading zeros stay text. A chart never sums text: dropping a text field on a measure shelf counts it instead.
@@ -53,10 +55,13 @@ davilize schedule list <report>            Show schedules and their next run tim
 davilize schedule run <report> [--now]     Run schedules as a daemon, or once with --now
 ```
 
-Exit codes: `0` ok, `2` usage, `3` input, `4` query or spec, `5` output, `6` publish or network.
+Exit codes: `0` ok, `2` usage, `3` input, `4` query or spec, `5` output, `6` publish or network. See the [command line reference](docs/cli.md) for every flag and the stability promise.
 
 ## Documentation
 
+- [Getting started](docs/getting-started.md)
+- [Command line reference and exit codes](docs/cli.md)
+- [Changelog and upgrade notes](CHANGELOG.md)
 - [Report files, datasets, filters, parameters and dashboards](docs/reports.md)
 - [Publishing targets, credentials and the built-in server](docs/publishing.md)
 - [Tableau and Power BI import and export](docs/interop.md)
@@ -101,7 +106,7 @@ Not built yet: multi-user features, a Python bridge, and more connectors (MySQL,
 
 ## Web version
 
-The same app runs in a browser, with no install and no upload: queries run in [DuckDB-Wasm](https://github.com/duckdb/duckdb-wasm), and the rest of the engine is the Rust `dv-wasm` crate compiled to WebAssembly. It shares the SQL compiler, joins, calculated-field checks, chart specs and HTML/XLSX writers with the CLI and the desktop app, so a report gives the same result everywhere.
+The same app runs in a browser at <https://maltob.github.io/davilize/>, with no install and no upload: queries run in [DuckDB-Wasm](https://github.com/duckdb/duckdb-wasm), and the rest of the engine is the Rust `dv-wasm` crate compiled to WebAssembly. It shares the SQL compiler, joins, calculated-field checks, chart specs and HTML/XLSX writers with the CLI and the desktop app, so a report gives the same result everywhere.
 
 What works in the browser: opening and saving `.dvz` reports (picked files, saved as downloads), CSV, Parquet, JSON and Arrow data, SQLite database sources, joins, calculated fields, parameters, charts, dashboards with shared filters, export to HTML, Excel, CSV, PNG and PDF (through the print dialog), and importing and exporting Tableau workbooks (`.twb`, `.twbx`) and Power BI files (`.pbit`, project folder, and `.pbix` export with data; `.pbix` import reads the report pages only).
 
