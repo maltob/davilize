@@ -99,17 +99,11 @@ fn first_count(engine: &Engine, sql: &str) -> i64 {
 /// Creates a SQLite file with two tables through DuckDB's sqlite extension.
 /// Needs the extension, which DuckDB downloads on first use.
 fn sqlite_fixture(path: &Path) {
-    // Tests run in parallel, and installs race on the same file in ~/.duckdb (a rename that
-    // fails with "Access is denied" on Windows). Share the engine's lock so one runs at a time.
+    // Tests run in parallel; the engine's helper serialises extension loads and installs.
     let maker = duckdb::Connection::open_in_memory().unwrap();
-    {
-        let _one_at_a_time = crate::EXTENSION_INSTALL
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        maker.execute_batch("INSTALL sqlite; LOAD sqlite;").expect(
-            "creating the SQLite fixture needs the DuckDB sqlite extension (network on first use)",
-        );
-    }
+    crate::load_or_install(&maker, "sqlite").expect(
+        "creating the SQLite fixture needs the DuckDB sqlite extension (network on first use)",
+    );
     maker
         .execute_batch(&format!(
             "ATTACH {} AS fx (TYPE sqlite); \

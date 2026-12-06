@@ -70,8 +70,19 @@ pub struct Engine {
     calculated: RefCell<HashMap<String, HashSet<String>>>,
 }
 
-/// Held while installing a DuckDB extension; see [`Engine::load_extension`].
+/// Held while loading or installing a DuckDB extension; see [`load_or_install`].
 pub(crate) static EXTENSION_INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Loads a DuckDB extension, installing it first if it is missing. LOAD comes first, so an
+/// installed extension works offline. The whole step holds [`EXTENSION_INSTALL`]: LOAD also
+/// auto-installs a missing extension, and two connections installing at once race on the same
+/// file in ~/.duckdb. On Windows the file also cannot be replaced while another connection has
+/// it loaded, so the losing rename fails with "Access is denied".
+pub(crate) fn load_or_install(conn: &Connection, name: &str) -> duckdb::Result<()> {
+    let _one_at_a_time = EXTENSION_INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute_batch(&format!("LOAD {name}"))
+        .or_else(|_| conn.execute_batch(&format!("INSTALL {name}; LOAD {name};")))
+}
 
 impl Engine {
     /// Opens a new in-memory engine.
@@ -304,24 +315,12 @@ impl Engine {
     }
 
     /// Loads one of the fixed DuckDB extensions, installing it on first use.
-    ///
-    /// Installs are serialised across the process with [`EXTENSION_INSTALL`]: two engines
-    /// installing at once race on the same file in ~/.duckdb, and on Windows the loser's
-    /// rename fails with "Access is denied".
+    /// Loads and installs are serialised across the process; see [`load_or_install`].
     fn load_extension(&self, name: &'static str) -> Result<(), EngineError> {
         if self.extensions.borrow().contains(name) {
             return Ok(());
         }
-        // LOAD first, so an extension that is already installed works offline.
-        let loaded = self
-            .conn
-            .execute_batch(&format!("LOAD {name}"))
-            .or_else(|_| {
-                let _one_at_a_time = EXTENSION_INSTALL.lock().unwrap_or_else(|e| e.into_inner());
-                self.conn
-                    .execute_batch(&format!("INSTALL {name}; LOAD {name};"))
-            });
-        loaded.map_err(|e| EngineError::Extension {
+        load_or_install(&self.conn, name).map_err(|e| EngineError::Extension {
             name: name.to_string(),
             reason: e.to_string(),
         })?;
