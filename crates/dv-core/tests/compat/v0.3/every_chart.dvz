@@ -1,0 +1,349 @@
+{
+  "version": 1,
+  "name": "Every chart type (0.3)",
+  "sources": [
+    {
+      "name": "sales_csv",
+      "type": "file",
+      "path": "sample.csv",
+      "format": "csv"
+    }
+  ],
+  "datasets": [
+    {
+      "name": "sales",
+      "source": "sales_csv"
+    }
+  ],
+  "visuals": [
+    {
+      "id": "bar_across_percent",
+      "title": "Bar across percent",
+      "dataset": "sales",
+      "chart": "bar",
+      "encodings": {
+        "x": "region",
+        "y": "total_revenue",
+        "color": "product"
+      },
+      "dimensions": [
+        "region",
+        "product"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "orientation": "horizontal",
+        "stack": "percent",
+        "labels": true,
+        "legend": "bottom"
+      }
+    },
+    {
+      "id": "bar_grouped",
+      "title": "Bar grouped",
+      "dataset": "sales",
+      "chart": "bar",
+      "encodings": {
+        "x": "region",
+        "y": "total_revenue",
+        "color": "product"
+      },
+      "dimensions": [
+        "region",
+        "product"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "stack": "grouped"
+      }
+    },
+    {
+      "id": "line_smooth",
+      "title": "Line smooth",
+      "dataset": "sales",
+      "chart": "line",
+      "encodings": {
+        "x": "order_date",
+        "y": "total_revenue"
+      },
+      "dimensions": [
+        "order_date"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "smooth": true,
+        "hide_points": true,
+        "legend": "none"
+      }
+    },
+    {
+      "id": "area_stacked",
+      "title": "Area stacked",
+      "dataset": "sales",
+      "chart": "area",
+      "encodings": {
+        "x": "order_date",
+        "y": "total_revenue",
+        "color": "region"
+      },
+      "dimensions": [
+        "order_date",
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "stack": "stacked"
+      }
+    },
+    {
+      "id": "donut",
+      "title": "Donut",
+      "dataset": "sales",
+      "chart": "pie",
+      "encodings": {
+        "x": "region",
+        "y": "total_revenue"
+      },
+      "dimensions": [
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "donut": true
+      }
+    },
+    {
+      "id": "kpi_gauge",
+      "title": "Kpi gauge",
+      "dataset": "sales",
+      "chart": "kpi",
+      "encodings": {
+        "y": "total_revenue"
+      },
+      "dimensions": [],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "gauge": true,
+        "gauge_max": 1000.0
+      }
+    },
+    {
+      "id": "histogram",
+      "title": "Histogram",
+      "dataset": "sales",
+      "chart": "histogram",
+      "encodings": {
+        "x": "units",
+        "y": "count_units"
+      },
+      "dimensions": [
+        "units"
+      ],
+      "measures": [
+        {
+          "field": "units",
+          "agg": "count",
+          "alias": "count_units"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "bins": 12
+      }
+    },
+    {
+      "id": "combo",
+      "title": "Combo",
+      "dataset": "sales",
+      "chart": "combo",
+      "encodings": {
+        "x": "region",
+        "y": "total_revenue",
+        "size": "total_units"
+      },
+      "dimensions": [
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        },
+        {
+          "field": "units",
+          "agg": "sum",
+          "alias": "total_units"
+        }
+      ],
+      "filters": []
+    },
+    {
+      "id": "boxplot",
+      "title": "Boxplot",
+      "dataset": "sales",
+      "chart": "boxplot",
+      "encodings": {
+        "x": "region",
+        "y": "revenue"
+      },
+      "dimensions": [
+        "region",
+        "revenue"
+      ],
+      "measures": [],
+      "filters": []
+    },
+    {
+      "id": "treemap",
+      "title": "Treemap",
+      "dataset": "sales",
+      "chart": "treemap",
+      "encodings": {
+        "x": "product",
+        "y": "total_revenue"
+      },
+      "dimensions": [
+        "product"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": []
+    },
+    {
+      "id": "waterfall",
+      "title": "Waterfall",
+      "dataset": "sales",
+      "chart": "waterfall",
+      "encodings": {
+        "x": "region",
+        "y": "total_revenue"
+      },
+      "dimensions": [
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": []
+    },
+    {
+      "id": "scatter",
+      "title": "Scatter",
+      "dataset": "sales",
+      "chart": "scatter",
+      "encodings": {
+        "x": "total_units",
+        "y": "total_revenue"
+      },
+      "dimensions": [
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "units",
+          "agg": "sum",
+          "alias": "total_units"
+        },
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": []
+    },
+    {
+      "id": "heatmap",
+      "title": "Heatmap",
+      "dataset": "sales",
+      "chart": "heatmap",
+      "encodings": {
+        "x": "region",
+        "y": "product",
+        "color": "total_revenue"
+      },
+      "dimensions": [
+        "region",
+        "product"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": []
+    },
+    {
+      "id": "table",
+      "title": "Table",
+      "dataset": "sales",
+      "chart": "table",
+      "encodings": {},
+      "dimensions": [
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": []
+    }
+  ]
+}

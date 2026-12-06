@@ -2,6 +2,12 @@
 
 A report is one JSON file, version 1. Output is deterministic (pretty-printed, fixed key order), so reports diff cleanly. Unknown versions are rejected. Sections default to empty when omitted, and newer optional fields are omitted when unused, so older files round-trip unchanged.
 
+## Compatibility
+
+A report saved by any earlier release opens in every later one, and saving it again keeps every field and value. Within file version 1, changes are additive only: a new field is optional, has a default, and is left out when unused. Removing or renaming a field, changing what a value means, or making a field required needs a new file version, and that release must still open version 1 files.
+
+`crates/dv-core/tests/compat/` holds reports exactly as each release wrote them (`v0.1/`, `v0.3/`, ...), and the `compat` test opens and re-saves every one. Never edit those files; when a release adds report features, add a folder for it with a report that uses them.
+
 Reports never contain secrets. A database source holds only a connection reference name, which the CLI resolves from the environment variable `DAVILIZE_CONN_<NAME>`.
 
 ```json
