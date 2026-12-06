@@ -121,14 +121,17 @@ pub(crate) struct PageSpec {
     pub visuals: Vec<VisualSpec>,
 }
 
+/// Power BI's `QueryAggregateFunction` codes, as used in report layouts (`.pbit`, `.pbix`,
+/// PBIR). Its "Count" (2) counts distinct values; "CountNonNull" (5) is what the field
+/// well shows as Count, and matches Davilize's count of non-blank values.
 pub(crate) fn aggregate_code(agg: Aggregate) -> u32 {
     match agg {
         Aggregate::Sum => 0,
         Aggregate::Avg => 1,
-        Aggregate::Min => 2,
-        Aggregate::Max => 3,
-        Aggregate::Count => 4,
-        Aggregate::CountDistinct => 5,
+        Aggregate::CountDistinct => 2,
+        Aggregate::Min => 3,
+        Aggregate::Max => 4,
+        Aggregate::Count => 5,
     }
 }
 
@@ -136,22 +139,23 @@ pub(crate) fn aggregate_from_code(code: u64) -> Option<Aggregate> {
     Some(match code {
         0 => Aggregate::Sum,
         1 => Aggregate::Avg,
-        2 => Aggregate::Min,
-        3 => Aggregate::Max,
-        4 => Aggregate::Count,
-        5 => Aggregate::CountDistinct,
+        2 => Aggregate::CountDistinct,
+        3 => Aggregate::Min,
+        4 => Aggregate::Max,
+        5 => Aggregate::Count,
         _ => return None,
     })
 }
 
+/// The function name Power BI writes in a measure's `queryRef`, such as `Sum(t.col)`.
 pub(crate) fn aggregate_label(agg: Aggregate) -> &'static str {
     match agg {
         Aggregate::Sum => "Sum",
         Aggregate::Avg => "Avg",
         Aggregate::Min => "Min",
         Aggregate::Max => "Max",
-        Aggregate::Count => "Count",
-        Aggregate::CountDistinct => "CountNonNull",
+        Aggregate::Count => "CountNonNull",
+        Aggregate::CountDistinct => "Count",
     }
 }
 
@@ -207,3 +211,27 @@ pub(crate) fn guid(seed: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod aggregate_code_tests {
+    use super::*;
+
+    /// Power BI's QueryAggregateFunction values. A wrong code silently changes the
+    /// measure: Count sent as 4 shows as Max ("Last <field>") in Power BI.
+    #[test]
+    fn codes_match_power_bi() {
+        let expected = [
+            (Aggregate::Sum, 0, "Sum"),
+            (Aggregate::Avg, 1, "Avg"),
+            (Aggregate::CountDistinct, 2, "Count"),
+            (Aggregate::Min, 3, "Min"),
+            (Aggregate::Max, 4, "Max"),
+            (Aggregate::Count, 5, "CountNonNull"),
+        ];
+        for (agg, code, label) in expected {
+            assert_eq!(aggregate_code(agg), code, "{agg:?}");
+            assert_eq!(aggregate_from_code(code as u64), Some(agg));
+            assert_eq!(aggregate_label(agg), label);
+        }
+    }
+}
