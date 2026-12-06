@@ -5,6 +5,7 @@ import {
   chartSummary,
   chartTable,
   chartThemeConfig,
+  isRecord,
   readSpec,
   themedSpec,
   type ChartColours,
@@ -19,6 +20,8 @@ function readColours(): ChartColours {
     muted: token("--color-muted", "#5a6676"),
     line: token("--color-muted", "#5a6676"),
     grid: token("--color-border", "#d3d9e1"),
+    land: token("--color-surface-2", "#eceff3"),
+    background: token("--color-surface", "#ffffff"),
   };
 }
 
@@ -47,9 +50,17 @@ function useThemeVersion(): number {
  * Stretches a single-view chart across its card. Faceted and concatenated charts keep the width
  * dv-render gave them, because "container" width does not apply to them.
  */
-function fitWidth(spec: Record<string, unknown>): Record<string, unknown> {
+function fitWidth(spec: Record<string, unknown>, containerWidth: number): Record<string, unknown> {
   const composite = ["facet", "repeat", "concat", "hconcat", "vconcat"].some((key) => key in spec);
   if (composite || !("mark" in spec || "layer" in spec)) return spec;
+  // A map's projection is fitted to its data, which Vega's fit-x sizing collapses: give it the
+  // container's width in pixels instead, and redraw when that changes.
+  if ("projection" in spec) {
+    if (containerWidth <= 0) return spec;
+    const layers = Array.isArray(spec.layer) ? spec.layer : [];
+    const legend = layers.some((l) => isRecord(l) && isRecord(l.encoding) && "color" in l.encoding);
+    return { ...spec, width: Math.max(200, containerWidth - (legend ? 180 : 40)) };
+  }
   return { ...spec, width: "container", autosize: { type: "fit-x", contains: "padding" } };
 }
 
@@ -104,6 +115,17 @@ export function ChartView({
   const summary = useMemo(() => chartSummary(spec), [spec]);
   const drawn = !isTable && !showTable;
   const theme = useThemeVersion();
+  // Maps are drawn at the container's width in pixels (see fitWidth), so they redraw when it
+  // changes; other charts follow the container by themselves.
+  const isMap = "projection" in spec;
+  const [mapWidth, setMapWidth] = useState(0);
+  useEffect(() => {
+    const element = host.current;
+    if (!isMap || !element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setMapWidth(Math.round(element.clientWidth / 20) * 20));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isMap, drawn]);
 
   useEffect(() => {
     const element = host.current;
@@ -111,7 +133,8 @@ export function ChartView({
     let current = true;
     let result: Result | undefined;
     setError(null);
-    const themed = fitWidth(themedSpec(spec, chartThemeConfig(readColours()))) as VisualizationSpec;
+    const colours = readColours();
+    const themed = fitWidth(themedSpec(spec, chartThemeConfig(colours), colours), element.clientWidth) as VisualizationSpec;
     embed(element, themed, { actions: false, renderer: "svg" })
       .then((embedded) => {
         if (current) result = embedded;
@@ -124,7 +147,7 @@ export function ChartView({
       current = false;
       result?.finalize();
     };
-  }, [spec, drawn, theme]);
+  }, [spec, drawn, theme, mapWidth]);
 
   return (
     <div className="flex flex-col gap-2">

@@ -2,6 +2,13 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
+## 0.4.1 (2026-12-06)
+
+### Added
+- Maps draw over world country outlines (Natural Earth, public domain, bundled at two levels of detail, so they work offline), in the light or dark theme's colours. A style option turns them off.
+- Country maps: a column of country names or ISO codes on Columns colours those countries, with no geo file needed. Power BI export makes these a filled map.
+- Maps are fitted to their data, and countries to their mainland, so a map of Europe stays on Europe.
+
 ## 0.4.0 (2026-12-06)
 
 ### Added

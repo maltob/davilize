@@ -466,7 +466,7 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
             }
             "tableEx"
         }
-        ChartType::Map if enc.y.is_some() => {
+        ChartType::Map if enc.y.is_some() && !is_measure(&enc.y) => {
             put(b, "Longitude", &enc.x, &mut roles, &mut used);
             put(b, "Latitude", &enc.y, &mut roles, &mut used);
             put(b, "Size", &enc.size, &mut roles, &mut used);
@@ -474,6 +474,21 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
                 put(b, "Category", &enc.color, &mut roles, &mut used);
             }
             "map"
+        }
+        ChartType::Map if enc.x.as_deref() != Some("geom") => {
+            // Countries by name or code: Power BI's filled map geocodes them.
+            put(b, "Category", &enc.x, &mut roles, &mut used);
+            if is_measure(&enc.color) {
+                b.warn(format!(
+                    "map '{}': set the colour scale for {} under Fill colors in Power BI",
+                    visual.id,
+                    enc.color.as_deref().unwrap_or_default()
+                ));
+                put(b, "Tooltips", &enc.color, &mut roles, &mut used);
+            } else {
+                put(b, "Series", &enc.color, &mut roles, &mut used);
+            }
+            "filledMap"
         }
         ChartType::Map => {
             b.warn(format!(

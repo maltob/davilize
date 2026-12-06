@@ -58,7 +58,11 @@ function fieldOf(channel: unknown): string | undefined {
 
 /** What kind of chart a spec draws, its channels, and its data rows (in spec order). */
 export function readSpec(spec: ChartSpec): SpecReading {
-  const data = isRecord(spec.data) && Array.isArray(spec.data.values) ? spec.data.values.filter(isRecord) : [];
+  // A map keeps its rows in its last layer, over a layer of country outlines.
+  const rowsOf = (part: unknown) =>
+    isRecord(part) && isRecord(part.data) && Array.isArray(part.data.values) ? part.data.values.filter(isRecord) : null;
+  const layers = Array.isArray(spec.layer) ? spec.layer : [];
+  const data = rowsOf(spec) ?? [...layers].reverse().map(rowsOf).find((rows) => rows !== null) ?? [];
 
   // dv-render draws a table as one text column per result column, with a row index to keep order.
   if (isRecord(spec.repeat) && Array.isArray(spec.repeat.column)) {
@@ -276,6 +280,9 @@ export interface ChartColours {
   muted: string;
   line: string;
   grid: string;
+  /** Map: land behind the data, and the lines between countries (the chart's background). */
+  land: string;
+  background: string;
 }
 
 /**
@@ -312,9 +319,21 @@ export function mergeConfig(base: ChartSpec, extra: ChartSpec): ChartSpec {
  * The spec as the app draws it: the Vega title is left out (the card shows the title), and the
  * theme is merged under the spec's own config. The input is not changed.
  */
-export function themedSpec(spec: ChartSpec, theme: ChartSpec): ChartSpec {
+/**
+ * A map layer in the theme's colours: the world outlines (dv-render names that layer
+ * "basemap") as raised surface, and the white lines between shapes as the chart background.
+ */
+function themedMapLayer(layer: unknown, colours: ChartColours): unknown {
+  if (!isRecord(layer) || !isRecord(layer.mark) || layer.mark.type !== "geoshape") return layer;
+  const mark: Record<string, unknown> = { ...layer.mark, stroke: colours.background };
+  if (layer.name === "basemap") mark.fill = colours.land;
+  return { ...layer, mark };
+}
+
+export function themedSpec(spec: ChartSpec, theme: ChartSpec, colours?: ChartColours): ChartSpec {
   const out: ChartSpec = { ...spec };
   delete out.title;
   out.config = mergeConfig(theme, isRecord(spec.config) ? spec.config : {});
+  if (colours && Array.isArray(spec.layer)) out.layer = spec.layer.map((layer) => themedMapLayer(layer, colours));
   return out;
 }

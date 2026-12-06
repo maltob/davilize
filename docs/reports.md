@@ -113,7 +113,7 @@ The allowlist lives in `crates/dv-engine/src/calc.rs`. Change this document and 
 ```
 
 - `chart`: `bar`, `line`, `area`, `combo`, `pie`, `treemap`, `scatter`, `histogram`, `boxplot`, `heatmap`, `waterfall`, `map`, `kpi`, `table`.
-  - `map`: shapes, when `x` is the `geom` column of a `geo` source; or points, with longitude on `x` and latitude on `y`. `color` and `size` are optional. Drawn in a Mercator projection fitted to the data.
+  - `map`: shapes, when `x` is the `geom` column of a `geo` source or names countries (by name, ISO 3166-1 alpha-2 or alpha-3 code, or numeric code; values that name no country are left out); or points, with longitude on `x` and latitude on `y`. `color` and `size` are optional. Drawn in a Mercator projection fitted to the data, over world country outlines from Natural Earth (public domain), finer when the map shows less than about a continent.
   - `pie`: the category is `x` and the slice size `y`; past 6 slices the smallest are summed as "Other".
   - `kpi`: one measure on `y`, shown as a single number (or a gauge, see `options`).
   - `combo`: bars for the measure on `y` and a line, on its own axis, for the measure on `size`, by the category on `x`.
@@ -125,6 +125,7 @@ The allowlist lives in `crates/dv-engine/src/calc.rs`. Change this document and 
   - `orientation`: `vertical` (default) or `horizontal` (bar).
   - `stack`: `stacked` (default), `grouped` or `percent` (bar and area with a `color` series).
   - `labels`: `true` prints each bar's value (bar). `hide_points`: `true` drops the dots (line). `smooth`: `true` curves the line (line, area).
+  - `hide_basemap`: `true` leaves out the world country outlines (map).
   - `donut`: `true` draws a ring (pie). `bins`: about how many bins (histogram, default 20).
   - `gauge`: `true` shows a KPI on a half-circle dial; `gauge_max` sets its end (default: a round number at or above the value).
   - `legend`: `right` (default), `bottom` or `none`.

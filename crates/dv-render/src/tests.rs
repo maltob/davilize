@@ -1247,14 +1247,14 @@ fn map_spec_draws_geojson_shapes_in_a_projection() {
     assert!(text.contains("mercator"), "{text}");
     assert_eq!(spec["usermeta"]["chart"], "map");
     // GeoJSON's counter-clockwise outer ring is turned clockwise for d3-geo.
-    let ring = &spec["data"]["values"][0]["__shape"]["geometry"]["coordinates"][0];
+    let ring = &spec["layer"][1]["data"]["values"][0]["__shape"]["geometry"]["coordinates"][0];
     assert_eq!(ring[1], json!([0, 10]), "{ring}");
 }
 
 #[test]
 fn svg_map_fills_shapes_on_a_viridis_scale() {
     let text = svg::render(&prepare(&shapes_visual(), &[shapes_data()]).unwrap()).unwrap();
-    assert_eq!(text.matches("<path d=\"M").count(), 2, "{text}");
+    assert_eq!(text.matches("stroke-width=\"0.75\"").count(), 2, "{text}");
     assert!(text.contains("fill=\"#440154\"") && text.contains("fill=\"#fde725\""));
     assert!(text.contains(">total</text>"));
 }
@@ -1277,4 +1277,112 @@ fn svg_map_draws_points_at_longitude_and_latitude() {
     assert_eq!(text.matches("<circle").count(), 3, "{text}");
     assert!(rendered.spec.to_string().contains("longitude"));
     assert!(crate::summary::chart_summary(&rendered).starts_with("Map: 3 points"));
+}
+
+#[test]
+fn world_countries_are_found_by_name_code_and_number() {
+    let atlas = crate::world::coarse();
+    assert_eq!(atlas.countries.len(), 177);
+    for key in ["France", "FR", "fra", "250", "france "] {
+        assert_eq!(
+            atlas.find(key).map(|c| c.name.as_str()),
+            Some("France"),
+            "{key}"
+        );
+    }
+    assert_eq!(atlas.find("USA").unwrap().name, "United States of America");
+    assert_eq!(
+        atlas.find("United States").unwrap().name,
+        "United States of America"
+    );
+    assert_eq!(atlas.find("Cote d'Ivoire").unwrap().name, "Côte d'Ivoire");
+    assert_eq!(atlas.find("UK").unwrap().name, "United Kingdom");
+    assert_eq!(atlas.find("36").unwrap().name, "Australia");
+    assert!(
+        atlas.find("N/A").is_none() && atlas.find("").is_none() && atlas.find("Atlantis").is_none()
+    );
+    // Decoded outlines are in degrees: France's mainland is around 2°E, 47°N.
+    let text = atlas.find("France").unwrap().geometry.to_string();
+    assert!(text.contains("MultiPolygon"));
+    assert_eq!(crate::world::fine().countries.len(), 241);
+    assert!(crate::world::fine().find("Singapore").is_some());
+    assert!(atlas.find("Singapore").is_none());
+}
+
+fn countries_data() -> RecordBatch {
+    batch(vec![
+        (
+            "country",
+            Arc::new(StringArray::from(vec!["France", "DEU", "es", "Atlantis"])) as ArrayRef,
+        ),
+        (
+            "total",
+            Arc::new(Float64Array::from(vec![1.0, 2.0, 3.0, 4.0])) as ArrayRef,
+        ),
+    ])
+}
+
+fn countries_visual() -> Visual {
+    let e = Encodings {
+        x: Some("country".into()),
+        y: None,
+        color: Some("total".into()),
+        size: None,
+    };
+    visual("c", ChartType::Map, e)
+}
+
+#[test]
+fn country_maps_colour_the_named_countries_over_a_fitted_basemap() {
+    let spec = prepare(&countries_visual(), &[countries_data()])
+        .unwrap()
+        .spec;
+    let layers = spec["layer"].as_array().unwrap();
+    assert_eq!(layers.len(), 2);
+    // The basemap is the bundled TopoJSON; Western Europe is small enough for the 1:50m one.
+    assert_eq!(layers[0]["data"]["format"]["type"], "topojson");
+    assert_eq!(
+        layers[0]["data"]["values"]["objects"]["countries"]["geometries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        241
+    );
+    // Three countries matched; "Atlantis" is left out. Their names stay for the tooltip.
+    let rows = layers[1]["data"]["values"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1]["country"], "DEU");
+    assert_eq!(rows[1]["__shape"]["type"], "Feature");
+    // The projection is fitted to Western Europe, not the world.
+    let fit = spec["projection"]["fit"]["geometry"]["coordinates"].to_string();
+    assert!(!fit.contains("-180") && !fit.contains("180]"), "{fit}");
+}
+
+#[test]
+fn the_basemap_can_be_hidden() {
+    let mut v = countries_visual();
+    v.options.hide_basemap = true;
+    let spec = prepare(&v, &[countries_data()]).unwrap().spec;
+    assert_eq!(spec["layer"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn svg_country_maps_draw_the_basemap_and_colour_the_countries() {
+    let rendered = prepare(&countries_visual(), &[countries_data()]).unwrap();
+    let text = svg::render(&rendered).unwrap();
+    // Grey neighbours behind, clipped to the plot.
+    assert!(text.contains("clip-path=\"url(#map-clip)\""));
+    let grey = text
+        .matches(&format!("fill=\"{}\"", crate::vegalite::BASEMAP_FILL))
+        .count();
+    assert!(grey > 10, "{grey} countries in view");
+    // France lowest (first viridis stop), Spain highest (last).
+    assert!(text.contains("fill=\"#440154\"") && text.contains("fill=\"#fde725\""));
+    let mut hidden = countries_visual();
+    hidden.options.hide_basemap = true;
+    let text = svg::render(&prepare(&hidden, &[countries_data()]).unwrap()).unwrap();
+    assert!(!text.contains(crate::vegalite::BASEMAP_FILL));
+    // PNG still renders.
+    let first = svg::render(&rendered).unwrap();
+    assert!(raster::png(&first).is_ok());
 }

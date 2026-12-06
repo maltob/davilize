@@ -12,7 +12,7 @@ use dv_core::{ChartType, Stack};
 
 use crate::html::escape_html;
 use crate::table::Cell;
-use crate::{Channels, Kind, RenderError, Rendered, required};
+use crate::{Channels, Kind, RenderError, Rendered, required, world};
 use serde_json::Value;
 
 const WIDTH: f64 = 800.0;
@@ -1016,7 +1016,23 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
         .color
         .as_ref()
         .is_some_and(|c| c.kind == Kind::Quantitative);
-    let (cmin, cmax) = domain(table.rows.iter().filter_map(|r| number(get(r, ci))), false);
+    // Rows a map can place: a shape or a known country, or a longitude and latitude. Others
+    // are left out of the colour scale too, as the interactive chart leaves them out.
+    let placeable = |r: &&Vec<Cell>| {
+        if x.kind == Kind::Nominal {
+            world::shape_of(&label(get(r, xi)), world::coarse()).is_some()
+        } else {
+            true
+        }
+    };
+    let (cmin, cmax) = domain(
+        table
+            .rows
+            .iter()
+            .filter(placeable)
+            .filter_map(|r| number(get(r, ci))),
+        false,
+    );
     let (smin, smax) = domain(table.rows.iter().filter_map(|r| number(get(r, si))), false);
     let mut categories: Vec<String> = Vec::new();
     let colour_of = |row: &[Cell], categories: &mut Vec<String>| -> String {
@@ -1040,14 +1056,33 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
             }
         }
     };
+    // The view: fitted to the data, as the interactive chart is (countries by their
+    // mainland), and the outlines that suit its size.
+    let yi = channels
+        .y
+        .as_ref()
+        .and_then(|y| table.column_index(&y.name));
+    let mut bounds = world::Bounds::empty();
+    for row in &table.rows {
+        if x.kind == Kind::Nominal {
+            let text = label(get(row, xi));
+            if let Some(shape) = world::shape_of(&text, world::fine()) {
+                if text.trim_start().starts_with('{') {
+                    bounds.add_geojson(&shape);
+                } else {
+                    bounds.add_main_part(&shape);
+                }
+            }
+        } else if let (Some(lon), Some(lat)) = (number(get(row, xi)), number(get(row, yi))) {
+            bounds.add(lon, lat);
+        }
+    }
+    let atlas = bounds.atlas();
     let mut items = Vec::new();
     for row in &table.rows {
         let fill = colour_of(row, &mut categories);
         if x.kind == Kind::Nominal {
-            let Some(geometry) = get(row, xi)
-                .map(|c| label(Some(c)))
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            else {
+            let Some(geometry) = world::shape_of(&label(get(row, xi)), atlas) else {
                 continue;
             };
             let mut parts = Vec::new();
@@ -1086,18 +1121,12 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
         }
     }
 
-    // Fit the projected bounds into the plot, keeping the map's proportions.
+    // Fit the padded bounds into the plot, keeping the map's proportions. Mercator keeps
+    // longitude and latitude lines straight, so the corners are enough.
     let projected = |(lon, lat): (f64, f64)| (lon.to_radians(), mercator_y(lat));
-    let all = items
-        .iter()
-        .flat_map(|i| i.parts.iter().flatten().copied().map(projected));
-    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
-    for (px, py) in all {
-        x0 = x0.min(px);
-        x1 = x1.max(px);
-        y0 = y0.min(py);
-        y1 = y1.max(py);
-    }
+    let view = bounds.padded();
+    let (x0, y0) = projected((view.west, view.south));
+    let (x1, y1) = projected((view.east, view.north));
     let legend = ci.is_some();
     let (left, top) = (24.0, TOP);
     let (width, height) = (
@@ -1105,7 +1134,7 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
         HEIGHT - TOP - 24.0,
     );
     let mut out = open_svg(&rendered.title);
-    if x0 <= x1 {
+    if !bounds.is_empty() {
         let span_x = (x1 - x0).max(1e-9);
         let span_y = (y1 - y0).max(1e-9);
         let scale = (width / span_x).min(height / span_y);
@@ -1117,6 +1146,48 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
             let (px, py) = projected(p);
             (ox + (px - x0) * scale, oy + (y1 - py) * scale)
         };
+        let path_of = |parts: &[Vec<(f64, f64)>], close: bool| {
+            let mut d = String::new();
+            for part in parts {
+                for (n, &p) in part.iter().enumerate() {
+                    let (px, py) = at(p);
+                    d.push_str(&format!(
+                        "{}{px:.2},{py:.2} ",
+                        if n == 0 { "M" } else { "L" }
+                    ));
+                }
+                if close {
+                    d.push_str("Z ");
+                }
+            }
+            d.trim_end().to_string()
+        };
+        out.push_str(&format!(
+            "<clipPath id=\"map-clip\"><rect x=\"{left}\" y=\"{top}\" width=\"{width}\" height=\"{height}\"/></clipPath>\n<g clip-path=\"url(#map-clip)\">\n"
+        ));
+        if !rendered.options.hide_basemap {
+            for country in &atlas.countries {
+                // Only the countries in view.
+                let mut extent = world::Bounds::empty();
+                extent.add_geojson(&country.geometry);
+                if extent.east < view.west
+                    || extent.west > view.east
+                    || extent.north < view.south
+                    || extent.south > view.north
+                {
+                    continue;
+                }
+                let mut parts = Vec::new();
+                geojson_parts(&country.geometry, &mut parts);
+                let rings: Vec<Vec<(f64, f64)>> = parts.into_iter().map(|(_, p)| p).collect();
+                out.push_str(&format!(
+                    "<path d=\"{}\" fill=\"{}\" fill-rule=\"evenodd\" stroke=\"{}\" stroke-width=\"0.5\"/>\n",
+                    path_of(&rings, true),
+                    crate::vegalite::BASEMAP_FILL,
+                    crate::vegalite::BASEMAP_STROKE
+                ));
+            }
+        }
         for item in &items {
             match item.kind {
                 MapKind::Point => {
@@ -1129,19 +1200,7 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
                     }
                 }
                 MapKind::Area | MapKind::Line => {
-                    let mut d = String::new();
-                    for part in &item.parts {
-                        for (n, &p) in part.iter().enumerate() {
-                            let (px, py) = at(p);
-                            d.push_str(&format!(
-                                "{}{px:.2},{py:.2} ",
-                                if n == 0 { "M" } else { "L" }
-                            ));
-                        }
-                        if item.kind == MapKind::Area {
-                            d.push_str("Z ");
-                        }
-                    }
+                    let d = path_of(&item.parts, item.kind == MapKind::Area);
                     let (fill, stroke) = if item.kind == MapKind::Area {
                         (item.fill.as_str(), "#ffffff")
                     } else {
@@ -1149,11 +1208,12 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
                     };
                     out.push_str(&format!(
                         "<path d=\"{}\" fill=\"{fill}\" fill-rule=\"evenodd\" stroke=\"{stroke}\" stroke-width=\"0.75\"/>\n",
-                        d.trim_end()
+                        d
                     ));
                 }
             }
         }
+        out.push_str("</g>\n");
     }
     if let Some(color) = &channels.color {
         let lx = WIDTH - RIGHT + 16.0;

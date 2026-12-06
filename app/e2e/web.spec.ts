@@ -320,6 +320,37 @@ test("a geo file draws its shapes on a map, and points draw from longitude and l
   await expect(page.getByRole("img", { name: /^Map: 3 points/ }).locator("[aria-roledescription=circle]")).toHaveCount(3);
 });
 
+test("countries by name or code colour a world map, which can be turned off", async ({ page }, testInfo) => {
+  writeFileSync(testInfo.outputPath("sales_by_country.csv"), "country,revenue\nFrance,10\nDEU,20\nes,30\n");
+  const report = {
+    version: 1,
+    name: "Countries",
+    sources: [{ name: "by_country", type: "file", path: "sales_by_country.csv", format: "csv" }],
+    datasets: [{ name: "countries", source: "by_country" }],
+    visuals: [
+      {
+        id: "world",
+        title: "Revenue by country",
+        dataset: "countries",
+        chart: "map",
+        encodings: { x: "country", color: "total_revenue" },
+        dimensions: ["country"],
+        measures: [{ field: "revenue", agg: "sum", alias: "total_revenue" }],
+        filters: [],
+      },
+    ],
+  };
+  const file = testInfo.outputPath("countries.dvz");
+  writeFileSync(file, JSON.stringify(report));
+  await choose(page, "Open report", [file, testInfo.outputPath("sales_by_country.csv")]);
+  const chart = page.getByRole("img", { name: /^Map: 3 shapes/ });
+  await expect(chart).toBeVisible({ timeout: 30_000 });
+  // The three countries plus their neighbours from the bundled outlines.
+  await expect.poll(() => chart.locator("svg path").count()).toBeGreaterThan(100);
+  await page.getByRole("checkbox", { name: "Show world map" }).uncheck();
+  await expect(chart.locator("[aria-roledescription=geoshape]")).toHaveCount(3);
+});
+
 const TICKETS = [
   "id,title,body",
   "1,Printer jam,Paper stuck again",

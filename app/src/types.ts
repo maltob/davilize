@@ -27,6 +27,8 @@ export interface ChartOptions {
   labels?: boolean;
   /** Line: no dot on each point. */
   hide_points?: boolean;
+  /** Map: no world country outlines behind the data. */
+  hide_basemap?: boolean;
   /** Line and area: a smooth curve. */
   smooth?: boolean;
   /** Pie: a ring. */

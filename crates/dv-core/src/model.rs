@@ -508,6 +508,9 @@ pub struct ChartOptions {
     /// Line: hide the dots on each point (they are shown by default).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_points: bool,
+    /// Map: no world country outlines behind the data (they are shown by default).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_basemap: bool,
     /// Line and area: a smooth curve instead of straight segments.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth: bool,

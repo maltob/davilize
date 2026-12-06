@@ -39,11 +39,15 @@ export function recommendCharts(slots: Slots, columns: ColumnView[], categories?
   // Shapes from a geo file, or a longitude and a latitude: a map.
   const isLon = (p: Pill | null) => Boolean(p && /^(lon|lng|long|longitude)$/i.test(p.field));
   const isLat = (p: Pill | null) => Boolean(p && /^(lat|latitude)$/i.test(p.field));
+  const isCountry = (p: Pill | null) =>
+    Boolean(p && p.kind === "dimension" && /^(country|countries|nation|country_?(name|code)|iso_?[23]|iso_?a[23]|iso_?code)$/i.test(p.field));
   if (x?.field === "geom" || (isLon(x) && isLat(y))) {
     add("map", "Map");
     add("table", "Table");
     return out;
   }
+  // Countries by a measure: a map first, then the usual bars.
+  if (isCountry(x) && (!y || y.kind === "measure")) add("map", "Map");
   // One measure and nothing to group by: a single number.
   if (y?.kind === "measure" && y.agg !== "raw" && !x && !color) {
     add("kpi", "KPI");

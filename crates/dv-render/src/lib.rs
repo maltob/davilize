@@ -20,6 +20,7 @@ pub mod summary;
 pub mod svg;
 pub mod table;
 pub mod vegalite;
+pub mod world;
 pub mod xlsx;
 
 use arrow::record_batch::RecordBatch;

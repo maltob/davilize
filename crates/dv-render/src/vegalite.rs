@@ -6,7 +6,7 @@ use dv_core::{ChartOptions, ChartType, LegendPosition, Stack, Visual};
 use serde_json::{Map, Value, json};
 
 use crate::table::Cell;
-use crate::{Channels, Field, Kind, RenderError, Table, required};
+use crate::{Channels, Field, Kind, RenderError, Table, required, world};
 
 pub const SCHEMA: &str = "https://vega.github.io/schema/vega-lite/v6.json";
 const WIDTH: u32 = 640;
@@ -475,49 +475,73 @@ fn map(
         }
         _ => encode(color),
     });
-    let mut spec = if x.kind == Kind::Nominal {
-        // Shapes: parse each row's GeoJSON once here; the raw text stays out of the tooltip.
+    let mut bounds = world::Bounds::empty();
+    let (rows, mark) = if x.kind == Kind::Nominal {
+        // Shapes: GeoJSON from a geo file, or the outline of the country a value names. The
+        // view is fitted to the finer outlines first, which then pick the level of detail.
         let Value::Array(rows) = rows_json(table, false) else {
             unreachable!()
         };
+        let text_of = |row: &Value| row.get(&x.name).and_then(Value::as_str).map(str::to_owned);
+        for row in &rows {
+            if let Some(text) = text_of(row)
+                && let Some(shape) = world::shape_of(&text, world::fine())
+            {
+                if text.trim_start().starts_with('{') {
+                    bounds.add_geojson(&shape);
+                } else {
+                    bounds.add_main_part(&shape);
+                }
+            }
+        }
+        let atlas = bounds.atlas();
+        let geojson_text = rows
+            .iter()
+            .filter_map(text_of)
+            .any(|t| t.trim_start().starts_with('{'));
         let rows: Vec<Value> = rows
             .into_iter()
-            .map(|mut row| {
-                if let Some(map) = row.as_object_mut() {
-                    let shape = map
-                        .remove(&x.name)
-                        .and_then(|v| v.as_str().and_then(|s| serde_json::from_str(s).ok()))
-                        .map(rewind)
-                        // Vega fits its projection to Features, not bare geometries.
-                        .map(|g| json!({"type": "Feature", "properties": {}, "geometry": g}))
-                        .unwrap_or(Value::Null);
-                    map.insert(SHAPE_FIELD.into(), shape);
+            .filter_map(|mut row| {
+                let shape = world::shape_of(&text_of(&row)?, atlas)?;
+                let map = row.as_object_mut()?;
+                if geojson_text {
+                    map.remove(&x.name);
                 }
-                row
+                // Vega fits and draws Features, wound the way d3-geo expects.
+                map.insert(
+                    SHAPE_FIELD.into(),
+                    json!({"type": "Feature", "properties": {}, "geometry": rewind(shape)}),
+                );
+                Some(row)
             })
             .collect();
         let tooltip: Vec<Value> = table
             .columns
             .iter()
-            .filter(|c| c.name != x.name)
+            .filter(|c| !(geojson_text && c.name == x.name))
             .map(|c| json!({"field": c.name, "type": c.kind.vega_type()}))
             .collect();
         encoding.insert(
             "shape".into(),
             json!({"field": SHAPE_FIELD, "type": "geojson"}),
         );
-        if !tooltip.is_empty() {
-            encoding.insert("tooltip".into(), Value::Array(tooltip));
-        }
-        let mut spec = base(title, Value::Array(rows));
-        let mut mark = json!({"type": "geoshape", "stroke": "#ffffff", "strokeWidth": 0.75});
+        encoding.insert("tooltip".into(), Value::Array(tooltip));
+        // Clipped to the view: France's overseas parts stay off a map of Europe.
+        let mut mark =
+            json!({"type": "geoshape", "stroke": "#ffffff", "strokeWidth": 0.75, "clip": true});
         if colour.is_none() {
             mark["fill"] = json!(crate::style::PALETTE[0]);
         }
-        spec.insert("mark".into(), mark);
-        spec
+        (rows, mark)
     } else {
         let y = required(&visual.id, "map", "y", &channels.y)?;
+        let xi = table.column_index(&x.name);
+        let yi = table.column_index(&y.name);
+        for row in &table.rows {
+            if let (Some(lon), Some(lat)) = (cell_number(row, xi), cell_number(row, yi)) {
+                bounds.add(lon, lat);
+            }
+        }
         encoding.insert(
             "longitude".into(),
             json!({"field": x.name, "type": "quantitative"}),
@@ -529,19 +553,53 @@ fn map(
         if let Some(size) = &channels.size {
             encoding.insert("size".into(), encode(size));
         }
-        let mut spec = base(title, rows_json(table, false));
-        spec.insert(
-            "mark".into(),
-            json!({"type": "circle", "tooltip": true, "opacity": 0.8, "size": 80, "stroke": "#ffffff", "strokeWidth": 0.5}),
-        );
-        spec
+        let Value::Array(rows) = rows_json(table, false) else {
+            unreachable!()
+        };
+        let mark = json!({"type": "circle", "tooltip": true, "opacity": 0.8, "size": 80, "clip": true, "stroke": "#ffffff", "strokeWidth": 0.5});
+        (rows, mark)
     };
     if let Some(colour) = colour {
         encoding.insert("color".into(), colour);
     }
-    spec.insert("projection".into(), json!({"type": "mercator"}));
-    spec.insert("encoding".into(), Value::Object(encoding));
+
+    let mut spec = base(title, Value::Array(Vec::new()));
+    spec.remove("data");
+    let mut layers = Vec::new();
+    if !visual.options.hide_basemap {
+        let atlas = bounds.atlas();
+        let topology: Value = serde_json::from_str(world::topology(atlas)).unwrap_or(Value::Null);
+        // Named so the app can paint it in its theme's colours.
+        layers.push(json!({
+            "name": BASEMAP_LAYER,
+            "data": {"values": topology, "format": {"type": "topojson", "feature": "countries"}},
+            "mark": {"type": "geoshape", "fill": BASEMAP_FILL, "stroke": BASEMAP_STROKE, "strokeWidth": 0.5, "clip": true},
+        }));
+    }
+    let mut data_layer = Map::new();
+    data_layer.insert("data".into(), json!({"values": rows}));
+    data_layer.insert("mark".into(), mark);
+    data_layer.insert("encoding".into(), Value::Object(encoding));
+    layers.push(Value::Object(data_layer));
+    let mut projection = json!({"type": "mercator"});
+    if !bounds.is_empty() {
+        projection["fit"] = bounds.padded().feature();
+    }
+    spec.insert("projection".into(), projection);
+    spec.insert("layer".into(), Value::Array(layers));
     Ok(Value::Object(spec))
+}
+
+/// Country outlines behind a map: a light grey that reads on light and dark themes.
+pub(crate) const BASEMAP_FILL: &str = "#e4e7eb";
+pub const BASEMAP_LAYER: &str = "basemap";
+pub(crate) const BASEMAP_STROKE: &str = "#ffffff";
+
+fn cell_number(row: &[Cell], index: Option<usize>) -> Option<f64> {
+    match row.get(index?)? {
+        Cell::Number(v) => Some(*v),
+        _ => None,
+    }
 }
 
 /// Turns polygon rings the way the browser's map drawing (d3-geo) expects: outer rings

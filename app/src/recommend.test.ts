@@ -143,3 +143,15 @@ test("leaving a box plot totals its fields again", async () => {
   // A scatter keeps raw values.
   assert.equal(slotsForChart("scatter", { ...empty, x: raw("units"), y: raw("revenue") }).y?.agg, "raw");
 });
+
+test("countries by a measure suggest a map first, then bars", () => {
+  const withCountry = [...columns, col("country", "text", "dimension")];
+  const labels = recommendCharts({ ...empty, x: dim("country"), y: sum("revenue") }, withCountry, 5).map((r) => r.label);
+  assert.equal(labels[0], "Map");
+  assert.ok(labels.includes("Bar"));
+});
+
+test("a geo file's geometry, or longitude and latitude, suggest a map", () => {
+  assert.equal(charts({ ...empty, x: dim("geom") })[0], "Map");
+  assert.equal(charts({ ...empty, x: dim("lon"), y: dim("lat") })[0], "Map");
+});

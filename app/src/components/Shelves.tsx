@@ -46,7 +46,7 @@ export const CHART_HINTS: Record<ChartType, string> = {
   combo: "Combo: a category on Columns, a measure on Rows for the bars, and a second measure on Line, drawn on its own axis.",
   treemap: "Treemap: a category on Columns and a measure on Rows; each value is a rectangle sized by the measure.",
   waterfall: "Waterfall: a category on Columns and a measure on Rows; each step adds or takes away from a running total.",
-  map: "Map: the geometry of a geo file on Columns draws its shapes; or a longitude on Columns and a latitude on Rows draws points. Color and Size are optional.",
+  map: "Map: a country (name or ISO code) or the geometry of a geo file on Columns draws shapes; or a longitude on Columns and a latitude on Rows draws points. Color and Size are optional.",
   boxplot: "Box plot: a number field on Rows, to see its median, quartiles and outliers. A field on Columns gives one box per value.",
   table: "Table: each field on Columns or Rows becomes a column, with one row per result.",
 };
@@ -432,6 +432,11 @@ function StyleOptions({ visual, onChange }: { visual: Visual; onChange: (options
   if (chart === "line") {
     rows.push(
       <Check key="points" label="Show points" checked={!options.hide_points} onChange={(on) => set({ hide_points: !on })} />,
+    );
+  }
+  if (chart === "map") {
+    rows.push(
+      <Check key="basemap" label="Show world map" checked={!options.hide_basemap} onChange={(on) => set({ hide_basemap: !on })} />,
     );
   }
   if (chart === "kpi") {

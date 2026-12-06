@@ -490,3 +490,43 @@ fn a_pbix_model_reads_the_same_from_memory() {
     );
     assert!(!from_memory.relationships.is_empty());
 }
+
+fn text_under(dir: &Path) -> String {
+    let mut out = String::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.push_str(&text_under(&path));
+        } else if let Ok(text) = std::fs::read_to_string(&path) {
+            out.push_str(&text);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_country_map_becomes_a_filled_map_and_a_geo_file_map_a_table() {
+    let mut report = load("sample.dvz");
+    report.visuals.truncate(1);
+    report.visuals[0].chart = ChartType::Map;
+    let dir = tempfile::tempdir().unwrap();
+    let exported = export(&report, &examples(), Format::Pbip, &dir.path().join("p")).unwrap();
+    assert!(text_under(dir.path()).contains("filledMap"));
+    assert!(
+        exported.warnings.iter().any(|w| w.contains("Fill colors"))
+            || report.visuals[0].encodings.color.is_none()
+    );
+
+    report.visuals[0].encodings.x = Some("geom".into());
+    let dir = tempfile::tempdir().unwrap();
+    let exported = export(&report, &examples(), Format::Pbip, &dir.path().join("p")).unwrap();
+    assert!(!text_under(dir.path()).contains("filledMap"));
+    assert!(
+        exported
+            .warnings
+            .iter()
+            .any(|w| w.contains("became a table")),
+        "{:?}",
+        exported.warnings
+    );
+}

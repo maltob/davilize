@@ -291,7 +291,7 @@ export function emptyChartHint(chart: ChartType, slots: Partial<Record<Slot, unk
       if (!slots.x || !slots.y) return "Add a field to Columns and Rows to draw this chart.";
       return null;
     case "map":
-      if (!slots.x) return "Add the geometry of a geo file, or a longitude, to Columns to draw a map.";
+      if (!slots.x) return "Add a country, the geometry of a geo file, or a longitude to Columns to draw a map.";
       return null;
     case "table":
       return slots.x || slots.y ? null : "Add a field to Columns or Rows to draw this table.";

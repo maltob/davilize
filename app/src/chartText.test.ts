@@ -172,7 +172,7 @@ describe("tables", () => {
 });
 
 describe("theme", () => {
-  const colours = { text: "#e6ebf1", muted: "#9aa6b4", line: "#5d6b7a", grid: "#2e3a48" };
+  const colours = { text: "#e6ebf1", muted: "#9aa6b4", line: "#5d6b7a", grid: "#2e3a48", land: "#202a36", background: "#171e27" };
 
   test("theme config carries the app's colours for text, axes and legends", () => {
     const theme = chartThemeConfig(colours);
@@ -218,4 +218,21 @@ describe("theme", () => {
     assert.equal(readSpec({ repeat: { column: [] } }).kind, "table");
     assert.equal(readSpec({ mark: "arc" }).kind, "other");
   });
+});
+
+test("a map's world outlines and shape borders take the theme's colours", () => {
+  const colours = { text: "#e6ebf1", muted: "#9aa6b4", line: "#5d6b7a", grid: "#2e3a48", land: "#202a36", background: "#171e27" };
+  const spec = {
+    projection: { type: "mercator" },
+    layer: [
+      { name: "basemap", data: { values: {} }, mark: { type: "geoshape", fill: "#e4e7eb", stroke: "#ffffff" } },
+      { data: { values: [] }, mark: { type: "geoshape", stroke: "#ffffff" } },
+      { data: { values: [] }, mark: { type: "circle", stroke: "#ffffff" } },
+    ],
+  };
+  const [land, shapes, points] = themedSpec(spec, {}, colours).layer as [{ mark: Record<string, unknown> }, { mark: Record<string, unknown> }, { mark: Record<string, unknown> }];
+  assert.deepEqual([land.mark.fill, land.mark.stroke], ["#202a36", "#171e27"]);
+  assert.equal(shapes.mark.stroke, "#171e27");
+  assert.equal(shapes.mark.fill, undefined);
+  assert.equal(points.mark.stroke, "#ffffff");
 });
