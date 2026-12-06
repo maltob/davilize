@@ -285,6 +285,9 @@ pub fn output_stem(name: &str) -> String {
 
 /// Registers data files as a source and a dataset each. `taken` holds the
 /// relation names already in the report; new names avoid them.
+/// Files a Shapefile reads beside its `.shp`, by extension.
+const SHAPEFILE_PARTS: &[&str] = &["shx", "dbf", "prj", "cpg"];
+
 pub fn add_data_files(
     engine: &Engine,
     taken: &[String],
@@ -293,6 +296,15 @@ pub fn add_data_files(
     let mut taken: HashSet<String> = taken.iter().cloned().collect();
     let mut added = Vec::new();
     for path in paths {
+        // A Shapefile's .shx, .dbf, .prj and .cpg are read with its .shp, not on their own.
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if SHAPEFILE_PARTS.contains(&ext.as_str()) {
+            continue;
+        }
         if !path.is_file() {
             return Err(ApiError::new(
                 "io",
@@ -559,6 +571,31 @@ pub fn preview(engine: &Engine, dataset: &str, limit: u32) -> Result<QueryTable,
         .collect();
     let sql = format!("SELECT * FROM {} LIMIT {limit}", quote_ident(dataset));
     let batches = engine.query(&sql)?;
+    table_from_batches(columns, &batches)
+}
+
+/// The rows of a dataset matching `query` across its text columns, best first, with a
+/// `score` column (capped at [`MAX_PREVIEW_ROWS`]).
+pub fn search(
+    engine: &Engine,
+    dataset: &str,
+    query: &str,
+    limit: u32,
+) -> Result<QueryTable, ApiError> {
+    let limit = limit.clamp(1, MAX_PREVIEW_ROWS);
+    let mut columns: Vec<ColumnHead> = engine
+        .schema(dataset)?
+        .into_iter()
+        .map(|c| ColumnHead {
+            name: c.name,
+            data_type: c.data_type,
+        })
+        .collect();
+    columns.push(ColumnHead {
+        name: "score".into(),
+        data_type: "DOUBLE".into(),
+    });
+    let batches = engine.search(dataset, query, limit)?;
     table_from_batches(columns, &batches)
 }
 

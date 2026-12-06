@@ -31,7 +31,7 @@ Names (sources, datasets, visual ids, parameters, calculated fields) use only le
 { "name": "warehouse", "type": "database", "kind": "postgres", "connection": "warehouse-prod" }
 ```
 
-- File formats: `csv`, `parquet`, `arrow`, `json`. Relative paths resolve against the report's directory.
+- File formats: `csv`, `parquet`, `arrow`, `json`, `xlsx` (the first sheet, with a header row) and `geo` (GeoJSON, GeoPackage, shapefile, KML or FlatGeobuf, read with DuckDB's spatial extension; the geometry becomes a GeoJSON text column named `geom`). Relative paths resolve against the report's directory. A shapefile's `.shx`, `.dbf` and `.prj` files must sit beside it.
 - Database kinds: `sqlite`, `postgres` (attached read-only).
 
 ## Datasets
@@ -89,6 +89,8 @@ Allowed:
   - Math: abs, round, round_even, floor, ceil, ceiling, trunc, sqrt, cbrt, power, pow, exp, ln, log, log10, log2, mod, sign, pi, degrees, radians, sin, cos, tan, asin, acos, atan, atan2, greatest, least.
   - Text: length, char_length, lower, upper, trim, ltrim, rtrim, substring, substr, replace, concat, concat_ws, left, right, reverse, starts_with, ends_with, contains.
   - Conditional: coalesce, ifnull, nullif, if, iif.
+  - Spatial (for `geo` sources): the `st_*` functions of DuckDB's spatial extension, such as st_area, st_centroid, st_x, st_y, st_distance, st_contains and st_geomfromgeojson.
+  - Time zones: `timezone(zone, ts)`, and casts to `TIMESTAMPTZ`. Sessions run in UTC everywhere, so results do not depend on the computer's time zone.
   - Dates: year, month, day, hour, minute, second, dayofweek, dayofyear, weekday, week, quarter, date_part, date_trunc, datediff, date_diff, date_add, date_sub, make_date, strftime, strptime.
 
 Refused: subqueries, window functions, `*`, aliases, bind parameters, aggregates and any function not listed (including table functions, `read_*`, `getenv`, `current_setting`, clock and random functions, and `repeat`, `lpad`, `rpad`, which can allocate unbounded memory). Also refused: comments (`--`, `/* */`), `;`, control characters, and expressions over 2000 characters.
@@ -110,7 +112,8 @@ The allowlist lives in `crates/dv-engine/src/calc.rs`. Change this document and 
 }
 ```
 
-- `chart`: `bar`, `line`, `area`, `combo`, `pie`, `treemap`, `scatter`, `histogram`, `boxplot`, `heatmap`, `waterfall`, `kpi`, `table`.
+- `chart`: `bar`, `line`, `area`, `combo`, `pie`, `treemap`, `scatter`, `histogram`, `boxplot`, `heatmap`, `waterfall`, `map`, `kpi`, `table`.
+  - `map`: shapes, when `x` is the `geom` column of a `geo` source; or points, with longitude on `x` and latitude on `y`. `color` and `size` are optional. Drawn in a Mercator projection fitted to the data.
   - `pie`: the category is `x` and the slice size `y`; past 6 slices the smallest are summed as "Other".
   - `kpi`: one measure on `y`, shown as a single number (or a gauge, see `options`).
   - `combo`: bars for the measure on `y` and a line, on its own axis, for the measure on `size`, by the category on `x`.
@@ -136,7 +139,7 @@ The allowlist lives in `crates/dv-engine/src/calc.rs`. Change this document and 
 { "field": "total_revenue", "op": "gt", "values": [1000], "scope": "aggregate" }
 ```
 
-- `op`: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `in`, `between` (inclusive, exactly two values: lower then upper), `is_null`, `is_not_null` (no values).
+- `op`: `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `in`, `between` (inclusive, exactly two values: lower then upper), `is_null`, `is_not_null` (no values), `matches` (row scope only: keeps rows whose text contains every word of the value, in any form, so "late delivery" matches "Late deliveries"; uses English stemming).
 - `scope`: `row` (default, a `WHERE` on a dataset column, applied before grouping) or `aggregate` (a `HAVING` on a measure's output name, applied after grouping).
 - A value is a literal (string, number, bool) or a parameter reference `{"param": "name"}`.
 

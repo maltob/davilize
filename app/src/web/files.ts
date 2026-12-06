@@ -140,7 +140,7 @@ export async function pickDataFilesWeb(extensions: string[]): Promise<string[] |
 /** A report and, optionally, the data files it reads. Resolves to the report's name. */
 export async function pickReportWeb(): Promise<string | null> {
   const files = await chooseFiles(
-    ".dvz,.csv,.parquet,.json,.jsonl,.ndjson,.arrow,.feather,.ipc,.sqlite,.sqlite3,.db",
+    ".dvz,.csv,.parquet,.json,.jsonl,.ndjson,.arrow,.feather,.ipc,.xlsx,.geojson,.gpkg,.shp,.shx,.dbf,.prj,.cpg,.kml,.fgb,.sqlite,.sqlite3,.db",
     true,
   );
   if (!files) return null;

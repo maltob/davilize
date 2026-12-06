@@ -1,0 +1,16 @@
+# DuckDB extensions the web version serves from its own site (never from extensions.duckdb.org at
+# run time). scripts/fetch-duckdb-extensions.sh downloads each one for the DuckDB version inside
+# @duckdb/duckdb-wasm, checks its SHA-256, and copies it to app/public/duckdb-extensions/.
+#
+# Columns: name, when the page gets it, SHA-256 of <name>.duckdb_extension.wasm.
+#   precache   stored by the service worker on the first visit (small, or needed at once)
+#   on-demand  fetched the first time a report needs it, then kept for offline use
+#
+# When @duckdb/duckdb-wasm moves to a new DuckDB version, update DUCKDB_VERSION in the script and
+# every hash here (the e2e test "the page makes no requests to other sites" catches a miss).
+json     precache   01a1b18983a3515e606863c8cf284ec9ee988e7a7f578dbd1ef9c83c5b096389
+parquet  precache   fa88a43aa7366f3ac3b6d0ea6b3a0292c8da45b06070aabcd56da1233078ebcf
+excel    precache   6a96bc7f47c4a622c7e9bc6aa8f5f17fe79611fde47be4bb30a583a2d38e958b
+icu      precache   3a180a5c2948c7a6d84e1afa3c9cb2df1c0f5b58e39262e5483e7688f301b110
+fts      on-demand  deb59d9bbd21bd703ce0a494fea28b35aa05c1baf3a09ccf11a0c3256295a8fb
+spatial  on-demand  078fd6e1d9236835d1731e2df893723a5a2a91e41ac0fab802972bcd1db2d9d6

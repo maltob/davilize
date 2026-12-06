@@ -32,6 +32,7 @@ pub fn build_spec(visual: &Visual, table: &Table, notes: &[String]) -> Result<Va
         ChartType::Boxplot => boxplot(visual, table, &channels, title),
         ChartType::Treemap => treemap(visual, table, &channels, title),
         ChartType::Waterfall => waterfall(visual, table, &channels, title),
+        ChartType::Map => map(visual, table, &channels, title),
     }
     .map(|spec| with_legend(spec, &visual.options))
     .map(|spec| with_meta(spec, visual))
@@ -453,6 +454,137 @@ fn treemap(
         ]),
     );
     Ok(Value::Object(spec))
+}
+
+/// Field holding a row's parsed GeoJSON geometry in a map's embedded data.
+const SHAPE_FIELD: &str = "__shape";
+
+/// A map: points at longitude (x) and latitude (y), or shapes from GeoJSON text on x. The
+/// projection fits the data, so a city's points fill the chart as a continent's would.
+fn map(
+    visual: &Visual,
+    table: &Table,
+    channels: &Channels,
+    title: Value,
+) -> Result<Value, RenderError> {
+    let x = required(&visual.id, "map", "x", &channels.x)?;
+    let mut encoding = Map::new();
+    let colour = channels.color.as_ref().map(|color| match color.kind {
+        Kind::Quantitative => {
+            json!({"field": color.name, "type": "quantitative", "scale": {"scheme": "viridis"}})
+        }
+        _ => encode(color),
+    });
+    let mut spec = if x.kind == Kind::Nominal {
+        // Shapes: parse each row's GeoJSON once here; the raw text stays out of the tooltip.
+        let Value::Array(rows) = rows_json(table, false) else {
+            unreachable!()
+        };
+        let rows: Vec<Value> = rows
+            .into_iter()
+            .map(|mut row| {
+                if let Some(map) = row.as_object_mut() {
+                    let shape = map
+                        .remove(&x.name)
+                        .and_then(|v| v.as_str().and_then(|s| serde_json::from_str(s).ok()))
+                        .map(rewind)
+                        // Vega fits its projection to Features, not bare geometries.
+                        .map(|g| json!({"type": "Feature", "properties": {}, "geometry": g}))
+                        .unwrap_or(Value::Null);
+                    map.insert(SHAPE_FIELD.into(), shape);
+                }
+                row
+            })
+            .collect();
+        let tooltip: Vec<Value> = table
+            .columns
+            .iter()
+            .filter(|c| c.name != x.name)
+            .map(|c| json!({"field": c.name, "type": c.kind.vega_type()}))
+            .collect();
+        encoding.insert(
+            "shape".into(),
+            json!({"field": SHAPE_FIELD, "type": "geojson"}),
+        );
+        if !tooltip.is_empty() {
+            encoding.insert("tooltip".into(), Value::Array(tooltip));
+        }
+        let mut spec = base(title, Value::Array(rows));
+        let mut mark = json!({"type": "geoshape", "stroke": "#ffffff", "strokeWidth": 0.75});
+        if colour.is_none() {
+            mark["fill"] = json!(crate::style::PALETTE[0]);
+        }
+        spec.insert("mark".into(), mark);
+        spec
+    } else {
+        let y = required(&visual.id, "map", "y", &channels.y)?;
+        encoding.insert(
+            "longitude".into(),
+            json!({"field": x.name, "type": "quantitative"}),
+        );
+        encoding.insert(
+            "latitude".into(),
+            json!({"field": y.name, "type": "quantitative"}),
+        );
+        if let Some(size) = &channels.size {
+            encoding.insert("size".into(), encode(size));
+        }
+        let mut spec = base(title, rows_json(table, false));
+        spec.insert(
+            "mark".into(),
+            json!({"type": "circle", "tooltip": true, "opacity": 0.8, "size": 80, "stroke": "#ffffff", "strokeWidth": 0.5}),
+        );
+        spec
+    };
+    if let Some(colour) = colour {
+        encoding.insert("color".into(), colour);
+    }
+    spec.insert("projection".into(), json!({"type": "mercator"}));
+    spec.insert("encoding".into(), Value::Object(encoding));
+    Ok(Value::Object(spec))
+}
+
+/// Turns polygon rings the way the browser's map drawing (d3-geo) expects: outer rings
+/// clockwise and holes counter-clockwise. GeoJSON files usually wind them the other way,
+/// which d3 reads as "the whole globe except this shape".
+fn rewind(mut geometry: Value) -> Value {
+    fn signed_area(ring: &[Value]) -> f64 {
+        let point = |v: &Value| (v[0].as_f64().unwrap_or(0.0), v[1].as_f64().unwrap_or(0.0));
+        ring.windows(2)
+            .map(|w| {
+                let ((x0, y0), (x1, y1)) = (point(&w[0]), point(&w[1]));
+                x0 * y1 - x1 * y0
+            })
+            .sum::<f64>()
+    }
+    fn polygon(rings: &mut Value) {
+        for (n, ring) in rings.as_array_mut().into_iter().flatten().enumerate() {
+            if let Some(points) = ring.as_array_mut() {
+                let counter_clockwise = signed_area(points) > 0.0;
+                // Outer ring (the first) clockwise; holes counter-clockwise.
+                if counter_clockwise == (n == 0) {
+                    points.reverse();
+                }
+            }
+        }
+    }
+    match geometry.get("type").and_then(Value::as_str) {
+        Some("Polygon") => polygon(&mut geometry["coordinates"]),
+        Some("MultiPolygon") => {
+            for p in geometry["coordinates"].as_array_mut().into_iter().flatten() {
+                polygon(p);
+            }
+        }
+        Some("GeometryCollection") => {
+            if let Some(list) = geometry.get_mut("geometries").and_then(Value::as_array_mut) {
+                for g in list.iter_mut() {
+                    *g = rewind(std::mem::take(g));
+                }
+            }
+        }
+        _ => {}
+    }
+    geometry
 }
 
 /// Waterfall bar colours: rises, falls and the closing total.

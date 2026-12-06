@@ -13,7 +13,7 @@ interface WelcomeProps {
 }
 
 const STEPS: { title: string; detail: string }[] = [
-  { title: "Add data", detail: "Add a CSV, Parquet, JSON or Arrow file. Each file becomes a dataset you can chart." },
+  { title: "Add data", detail: "Add a CSV, Excel, Parquet, JSON, Arrow or geographic file. Each file becomes a dataset you can chart." },
   { title: "Build a chart", detail: "Drag fields onto the shelves, or use the Add to menu, to choose what the chart shows." },
   { title: "Place charts on a dashboard", detail: "Arrange charts in a grid and share filters across them." },
   { title: "Export or publish", detail: "Export charts as PNG, PDF, XLSX or CSV, or save the whole report as one HTML page." },

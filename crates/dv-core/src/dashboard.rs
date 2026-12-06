@@ -45,6 +45,10 @@ pub fn check_filter_shape(filter: &Filter) -> Result<(), String> {
             "exactly two non-null values: lower, then upper",
         ),
         FilterOp::IsNull | FilterOp::IsNotNull => (values.is_empty(), "no values"),
+        FilterOp::Matches => (
+            values.len() == 1 && no_nulls(),
+            "exactly one non-null value (the words to find)",
+        ),
     };
     if ok {
         Ok(())
@@ -68,6 +72,7 @@ fn op_name(op: FilterOp) -> &'static str {
         FilterOp::Between => "between",
         FilterOp::IsNull => "is_null",
         FilterOp::IsNotNull => "is_not_null",
+        FilterOp::Matches => "matches",
     }
 }
 

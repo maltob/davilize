@@ -1,7 +1,7 @@
 //! SVG to PNG (resvg) and SVG to PDF (svg2pdf). Both parse the SVG with the
 //! same usvg version, and text is laid out with the system font database.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use resvg::{tiny_skia, usvg};
 
@@ -10,16 +10,38 @@ use crate::RenderError;
 /// PNG output is rendered at this multiple of the SVG size, for legibility.
 pub const PNG_SCALE: f32 = 2.0;
 
-/// System fonts, loaded once per process (scanning fonts is slow).
+static FONTS: Mutex<Option<Arc<usvg::fontdb::Database>>> = Mutex::new(None);
+
+/// The font database: the system fonts, loaded once per process (scanning fonts is slow),
+/// plus any added with [`add_font`]. A browser has no system fonts to scan, so the page
+/// adds the font it ships before the first render.
 fn fonts() -> Arc<usvg::fontdb::Database> {
-    static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    FONTS
-        .get_or_init(|| {
+    let mut fonts = FONTS.lock().unwrap_or_else(|e| e.into_inner());
+    fonts
+        .get_or_insert_with(|| {
             let mut db = usvg::fontdb::Database::new();
             db.load_system_fonts();
             Arc::new(db)
         })
         .clone()
+}
+
+/// Adds a TrueType or OpenType font. Charts ask for Helvetica, Arial or sans-serif; when
+/// `sans_serif` is set, this font's family becomes the sans-serif fallback.
+pub fn add_font(data: Vec<u8>, sans_serif: bool) {
+    let mut db = (*fonts()).clone();
+    let before = db.len();
+    db.load_font_data(data);
+    if sans_serif {
+        let family = db
+            .faces()
+            .skip(before)
+            .find_map(|face| face.families.first().map(|(name, _)| name.clone()));
+        if let Some(family) = family {
+            db.set_sans_serif_family(family);
+        }
+    }
+    *FONTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(db));
 }
 
 fn parse(svg: &str) -> Result<usvg::Tree, RenderError> {

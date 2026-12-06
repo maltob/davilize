@@ -36,6 +36,14 @@ export function recommendCharts(slots: Slots, columns: ColumnView[], categories?
     }
   };
 
+  // Shapes from a geo file, or a longitude and a latitude: a map.
+  const isLon = (p: Pill | null) => Boolean(p && /^(lon|lng|long|longitude)$/i.test(p.field));
+  const isLat = (p: Pill | null) => Boolean(p && /^(lat|latitude)$/i.test(p.field));
+  if (x?.field === "geom" || (isLon(x) && isLat(y))) {
+    add("map", "Map");
+    add("table", "Table");
+    return out;
+  }
   // One measure and nothing to group by: a single number.
   if (y?.kind === "measure" && y.agg !== "raw" && !x && !color) {
     add("kpi", "KPI");

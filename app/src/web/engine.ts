@@ -2,7 +2,6 @@
 // It mirrors `dv_engine::Engine` plus app/src-tauri/src/service.rs, so a report behaves the
 // same here as in the desktop app.
 
-import embed from "vega-embed";
 
 import type {
   AddedDataset,
@@ -19,7 +18,7 @@ import type {
   Source,
   Visual,
 } from "../types";
-import { duck } from "./duck";
+import { duck, loadExtension, preloadExtension } from "./duck";
 import { family, isIdentifier, outputStem, relationBase, uniqueRelation } from "./names";
 import { assetUrl } from "./platform";
 import {
@@ -42,7 +41,7 @@ const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
 /** Rows a preview returns, as in the desktop app. */
 const MAX_PREVIEW_ROWS = 1000;
 
-const FILE_FORMATS: Record<string, "csv" | "parquet" | "json" | "arrow"> = {
+const FILE_FORMATS: Record<string, "csv" | "parquet" | "json" | "arrow" | "xlsx" | "geo"> = {
   csv: "csv",
   parquet: "parquet",
   pq: "parquet",
@@ -52,11 +51,52 @@ const FILE_FORMATS: Record<string, "csv" | "parquet" | "json" | "arrow"> = {
   arrow: "arrow",
   feather: "arrow",
   ipc: "arrow",
+  xlsx: "xlsx",
+  geojson: "geo",
+  gpkg: "geo",
+  shp: "geo",
+  kml: "geo",
+  fgb: "geo",
 };
+
+/** Whether a visual has a "matches" filter, whose word stems come from DuckDB's fts extension. */
+function needsTextSearch(visual: Visual): boolean {
+  return (visual.filters ?? []).some((f) => f.op === "matches");
+}
+
+/** Files a Shapefile reads beside its .shp, by extension. */
+const SHAPEFILE_PARTS = ["shx", "dbf", "prj", "cpg"];
 
 /** How many rows of a text column are looked at (the same number as dv_sql::infer::SAMPLE_ROWS). */
 const INFER_SAMPLE_ROWS = 100;
-const READERS = { csv: "read_csv_auto", parquet: "read_parquet", json: "read_json_auto" } as const;
+// PNG and PDF export draw charts in Rust, which has no system fonts in a browser. The site ships
+// Liberation Sans (the same letter widths as Arial, which the desktop app uses), fetched once.
+let fontsLoaded: Promise<void> | undefined;
+function loadFonts(): Promise<void> {
+  fontsLoaded ??= (async () => {
+    const w = await wasm();
+    for (const [file, sansSerif] of [
+      ["LiberationSans-Regular.ttf", true],
+      ["LiberationSans-Bold.ttf", false],
+    ] as const) {
+      const response = await fetch(assetUrl(`fonts/${file}`));
+      if (!response.ok) throw apiError("output", `cannot load the chart font ${file}`);
+      w.render_add_font(new Uint8Array(await response.arrayBuffer()), sansSerif);
+    }
+  })().catch((e) => {
+    fontsLoaded = undefined;
+    throw e;
+  });
+  return fontsLoaded;
+}
+
+const READERS = {
+  csv: "read_csv_auto",
+  parquet: "read_parquet",
+  json: "read_json_auto",
+  xlsx: "read_xlsx",
+  geo: "ST_Read",
+} as const;
 
 function toApiError(error: unknown) {
   if (typeof error === "object" && error !== null && "kind" in error && "message" in error) return error;
@@ -71,25 +111,6 @@ export async function guard<T>(work: () => Promise<T>): Promise<T> {
   } catch (error) {
     throw toApiError(error);
   }
-}
-
-/** Loads an HTML page in a hidden frame, waits for its charts, and opens the print dialog. */
-function printPage(html: string): Promise<void> {
-  return new Promise((resolve) => {
-    const frame = document.createElement("iframe");
-    frame.style.cssText = "position:fixed;left:-10000px;top:0;width:1100px;height:800px;border:0";
-    frame.srcdoc = html;
-    frame.addEventListener("load", () => {
-      // Vega loads from a CDN and draws after the page loads.
-      setTimeout(() => {
-        frame.contentWindow?.focus();
-        frame.contentWindow?.print();
-        setTimeout(() => frame.remove(), 60_000);
-        resolve();
-      }, 2500);
-    });
-    document.body.appendChild(frame);
-  });
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -161,8 +182,27 @@ class WebEngine {
         // The worker takes ownership of the buffer it is given, so hand it a copy.
         await db.registerFileBuffer(name, entry.slice());
       }
+      if (source.format === "xlsx") await loadExtension("excel");
+      if (source.format === "geo") {
+        await loadExtension("spatial");
+        // A Shapefile is several files with one name: register the parts that were chosen with it.
+        if (/\.shp$/i.test(name)) {
+          for (const part of SHAPEFILE_PARTS) {
+            const path = source.path.replace(/\.shp$/i, `.${part}`);
+            const sibling = await fileEntry(path);
+            if (!sibling) continue;
+            const partName = baseName(path);
+            if (sibling instanceof File) {
+              await db.registerFileHandle(partName, sibling, duckdb.DuckDBDataProtocol.BROWSER_FILEREADER, true);
+            } else {
+              await db.registerFileBuffer(partName, sibling.slice());
+            }
+          }
+        }
+      }
+      const select = (await wasm()).source_select_list(source.format);
       await conn.query(
-        `CREATE OR REPLACE VIEW ${view} AS SELECT * FROM ${READERS[source.format]}(${literal(name)})`,
+        `CREATE OR REPLACE VIEW ${view} AS SELECT ${select} FROM ${READERS[source.format]}(${literal(name)})`,
       );
       if (source.format === "csv") await this.refineCsvTypes(source.name, name);
     }
@@ -327,6 +367,8 @@ class WebEngine {
 
   /** Creates or replaces a dataset's view and returns its columns. A bad edit leaves the old view. */
   async registerDataset(dataset: Dataset): Promise<ColumnView[]> {
+    // Any dataset may read this one: search indexes built before are stale.
+    this.searchIndexes.clear();
     const body = await this.datasetBody(dataset);
     await this.run(`CREATE OR REPLACE VIEW ${quote(dataset.name)} AS ${body}`);
     this.calculated.set(dataset.name, new Set((dataset.calculated_fields ?? []).map((f) => f.name.toLowerCase())));
@@ -357,6 +399,8 @@ class WebEngine {
   async openReportText(text: string, path: string): Promise<OpenedReport> {
     const w = await wasm();
     const report = unwrap<{ report: Report }>(w.open_report(text)).report;
+    // A report that searches text gets the fts extension while the rest of it loads.
+    if (report.visuals.some(needsTextSearch)) preloadExtension("fts");
     const missing: string[] = [];
     for (const source of report.sources) {
       if (source.type === "file" && !hasFile(source.path)) missing.push(baseName(source.path));
@@ -445,6 +489,8 @@ class WebEngine {
     for (const path of paths) {
       const file = baseName(path);
       const dot = file.lastIndexOf(".");
+      // A Shapefile's .shx, .dbf, .prj and .cpg are read with its .shp, not on their own.
+      if (dot >= 0 && SHAPEFILE_PARTS.includes(file.slice(dot + 1).toLowerCase())) continue;
       const format = dot >= 0 ? FILE_FORMATS[file.slice(dot + 1).toLowerCase()] : undefined;
       if (!format) throw apiError("invalid", `cannot infer file format from '${file}'`);
       const name = uniqueRelation(relationBase(file.slice(0, dot)), taken);
@@ -483,6 +529,27 @@ class WebEngine {
     return this.textTable(`SELECT * FROM ${quote(dataset)} LIMIT ${capped}`);
   }
 
+  /** Datasets with a current full-text search index; cleared when any dataset is registered. */
+  private searchIndexes = new Set<string>();
+
+  /** The rows of a dataset matching `query` across its text columns, best first, with a score. */
+  async searchDataset(dataset: string, query: string, limit: number): Promise<QueryTable> {
+    const w = await wasm();
+    await loadExtension("fts");
+    if (!this.searchIndexes.has(dataset)) {
+      const columns = await this.describe(`SELECT * FROM ${quote(dataset)}`);
+      const text = columns.filter((c) => w.search_is_text_type(c.type)).map((c) => c.name);
+      if (text.length === 0) throw apiError("invalid", `dataset '${dataset}' has no text columns to search`);
+      const index = unwrap<{ statements: string[] }>(w.search_index_sql(dataset, JSON.stringify(text)));
+      for (const statement of index.statements) {
+        await this.run(statement);
+      }
+      this.searchIndexes.add(dataset);
+    }
+    const capped = Math.min(Math.max(Math.trunc(limit), 1), MAX_PREVIEW_ROWS);
+    return this.textTable(w.search_query_sql(dataset, query, capped));
+  }
+
   profileDataset(dataset: string): Promise<QueryTable> {
     return this.textTable(`SELECT * FROM (SUMMARIZE ${quote(dataset)})`);
   }
@@ -510,6 +577,7 @@ class WebEngine {
         JSON.stringify(columns),
       ),
     );
+    if (needsTextSearch(compiled.visual)) await loadExtension("fts");
     const rendered = unwrap<Omit<RenderedVisual, "sql">>(
       w.prepare_visual(JSON.stringify(compiled.visual), await this.ipc(compiled.sql)),
     );
@@ -533,6 +601,7 @@ class WebEngine {
     const plan = unwrap<{ items: { key: string; visual: Visual; sql: string }[] }>(
       w.export_plan(JSON.stringify(report), JSON.stringify(values), JSON.stringify(columns), format === "html"),
     ).items;
+    if (plan.some((item) => needsTextSearch(item.visual))) await loadExtension("fts");
 
     const files: { name: string; bytes: Uint8Array }[] = [];
     const results = async () => {
@@ -547,16 +616,11 @@ class WebEngine {
       return { joined, lengths: JSON.stringify(parts.map((p) => p.length)) };
     };
 
-    if (format === "html" || format === "pdf") {
+    if (format === "html") {
       const { joined, lengths } = await results();
       const html = unwrap<{ html: string }>(
         w.export_html(JSON.stringify(report), JSON.stringify(values), JSON.stringify(columns), joined, lengths),
       ).html;
-      if (format === "pdf") {
-        // A browser cannot write a PDF file itself: open the print dialog, where "Save as PDF" is offered.
-        await printPage(html);
-        return { files: [`${stem}.pdf`], warnings: ["Choose Save as PDF in the print dialog."] };
-      }
       files.push({ name: `${stem}.html`, bytes: new TextEncoder().encode(html) });
     } else if (format === "xlsx") {
       const { joined, lengths } = await results();
@@ -575,26 +639,18 @@ class WebEngine {
         await db.dropFile(name);
         files.push({ name, bytes });
       }
-    } else if (format === "png") {
+    } else if (format === "png" || format === "pdf") {
+      // The same renderer as the desktop app and the CLI, so a PNG or PDF looks the same
+      // everywhere: one file per chart.
+      await loadFonts();
       for (const item of plan) {
-        const rendered = unwrap<Omit<RenderedVisual, "sql">>(
-          w.prepare_visual(JSON.stringify(item.visual), await this.ipc(item.sql)),
-        );
-        const holder = document.createElement("div");
-        holder.style.cssText = "position:fixed;left:-10000px;top:0";
-        document.body.appendChild(holder);
-        try {
-          const result = await embed(holder, { ...rendered.spec, background: "white" } as never, {
-            actions: false,
-            renderer: "canvas",
-          });
-          const url = await result.view.toImageURL("png", 2);
-          const bytes = Uint8Array.from(atob(url.split(",")[1]!), (c) => c.charCodeAt(0));
-          files.push({ name: `${item.visual.id}.png`, bytes });
-          result.finalize();
-        } finally {
-          holder.remove();
+        const visual = JSON.stringify(item.visual);
+        const ipc = await this.ipc(item.sql);
+        const bytes = w.export_graphic(visual, ipc, format);
+        if (bytes.length === 0) {
+          throw apiError("output", w.graphic_error(visual, ipc, format) || "cannot draw the chart");
         }
+        files.push({ name: `${item.visual.id}.${format}`, bytes });
       }
     } else if (format === "pbix") {
       w.vfs_clear();
@@ -647,7 +703,7 @@ class WebEngine {
     } else {
       throw apiError(
         "invalid",
-        `The ${format} format needs the desktop app or the CLI. The web page writes HTML, Excel, CSV, PNG, PDF (through the print dialog), and Tableau and Power BI files.`,
+        `The ${format} format needs the desktop app or the CLI. The web page writes HTML, Excel, CSV, PNG, PDF, and Tableau and Power BI files.`,
       );
     }
     const written = downloadAll(`${stem}-${format}.zip`, files);

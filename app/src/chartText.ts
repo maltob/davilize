@@ -36,6 +36,7 @@ export interface SpecReading {
     | "treemap"
     | "waterfall"
     | "boxplot"
+    | "map"
     | "table"
     | "other";
   rows: Record<string, unknown>[];
@@ -70,7 +71,7 @@ export function readSpec(spec: ChartSpec): SpecReading {
   const meta = isRecord(spec.usermeta) ? spec.usermeta : null;
   if (meta && typeof meta.chart === "string") {
     const pick = (key: string) => (typeof meta[key] === "string" ? (meta[key] as string) : undefined);
-    const kinds = ["bar", "line", "area", "pie", "histogram", "kpi", "scatter", "heatmap", "combo", "treemap", "waterfall", "boxplot"] as const;
+    const kinds = ["bar", "line", "area", "pie", "histogram", "kpi", "scatter", "heatmap", "combo", "treemap", "waterfall", "boxplot", "map"] as const;
     const kind = (kinds as readonly string[]).includes(meta.chart) ? (meta.chart as SpecReading["kind"]) : "other";
     const [x, y, color, size] = [pick("x"), pick("y"), pick("color"), pick("size")];
     const columns = [...new Set([x, y, color, size].filter((c): c is string => Boolean(c)))];
@@ -226,6 +227,10 @@ function summaryText(reading: SpecReading): string {
         (row) => `${labelOf(row[reading.x ?? ""])}, ${labelOf(row[reading.y ?? ""])}`,
       );
       return `Heatmap: ${reading.color ?? "value"} by ${reading.x ?? "x"} and ${reading.y ?? "y"}. ${count(n, "cell", "cells")}.${extremesText(found)}`;
+    }
+    case "map": {
+      const what = reading.y ? count(n, "point", "points") : count(n, "shape", "shapes");
+      return `Map: ${what}.${reading.color ? ` Coloured by ${reading.color}.` : ""}`;
     }
     case "table": {
       const names = reading.columns.length > 0 ? ` Columns: ${reading.columns.join(", ")}.` : "";

@@ -21,6 +21,8 @@ export const webApi = {
       return JSON.parse(text) as Report;
     }),
   previewDataset: (dataset: string, limit: number) => guard(() => engine.previewDataset(dataset, limit)),
+  searchDataset: (dataset: string, query: string, limit: number) =>
+    guard(() => engine.searchDataset(dataset, query, limit)),
   profileDataset: (dataset: string) => guard(() => engine.profileDataset(dataset)),
   renderVisual: (visual: Visual, parameters: Parameter[], values: Record<string, string>) =>
     guard(() => engine.renderVisual(visual, parameters, values)),

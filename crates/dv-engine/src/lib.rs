@@ -68,6 +68,8 @@ pub struct Engine {
     database_sources: RefCell<HashSet<String>>,
     /// Per dataset: the lowercase names of its calculated fields.
     calculated: RefCell<HashMap<String, HashSet<String>>>,
+    /// Datasets with a current full-text search index (see [`Engine::search`]).
+    search_indexes: RefCell<HashSet<String>>,
 }
 
 /// Held while loading or installing a DuckDB extension; see [`load_or_install`].
@@ -90,12 +92,15 @@ impl Engine {
         let conn = Connection::open_in_memory()?;
         // Makes `arrow(?)` available for querying in-memory Arrow batches.
         conn.register_table_function::<ArrowVTab>("arrow")?;
-        Ok(Self {
+        let engine = Self {
             conn,
             extensions: RefCell::new(HashSet::new()),
             database_sources: RefCell::new(HashSet::new()),
             calculated: RefCell::new(HashMap::new()),
-        })
+            search_indexes: RefCell::new(HashSet::new()),
+        };
+        engine.load_time_zones();
+        Ok(engine)
     }
 
     /// Registers every source and dataset of `report`. Relative file paths
@@ -132,9 +137,13 @@ impl Engine {
                     return self.register_arrow_file(&source.name, &full);
                 }
                 let reader = reader_function(*format)?;
+                if let Some(extension) = reader_extension(*format) {
+                    self.load_extension(extension)?;
+                }
                 let sql = format!(
-                    "CREATE OR REPLACE VIEW {} AS SELECT * FROM {reader}({})",
+                    "CREATE OR REPLACE VIEW {} AS SELECT {} FROM {reader}({})",
                     sql::quote_ident(&source.name),
+                    dv_sql::geo::select_list(*format),
                     sql::quote_literal(&full.to_string_lossy()),
                 );
                 self.conn.execute_batch(&sql)?;
@@ -314,6 +323,16 @@ impl Engine {
         Ok(dv_sql::query::verify(dataset, &text, &known)?)
     }
 
+    /// Loads ICU, for time zones (`timezone()`, `TIMESTAMPTZ`), and fixes the session time
+    /// zone to UTC so a report gives the same result on every computer and in the browser.
+    /// Best effort: without ICU (offline before its first install), everything else works and
+    /// `TIMESTAMPTZ` values are shown in UTC anyway.
+    fn load_time_zones(&self) {
+        if self.load_extension("icu").is_ok() {
+            let _ = self.conn.execute_batch("SET TimeZone = 'UTC'");
+        }
+    }
+
     /// Loads one of the fixed DuckDB extensions, installing it on first use.
     /// Loads and installs are serialised across the process; see [`load_or_install`].
     fn load_extension(&self, name: &'static str) -> Result<(), EngineError> {
@@ -337,6 +356,8 @@ impl Engine {
     /// later ones. Each expression is checked against the allowlist in [`calc`]; a
     /// field may not reuse the name of a column.
     pub fn register_dataset(&self, dataset: &Dataset) -> Result<(), EngineError> {
+        // Any dataset may read this one: indexes built before are stale.
+        self.search_indexes.borrow_mut().clear();
         dataset
             .validate_calculated_fields()
             .map_err(|e| EngineError::InvalidSpec(e.to_string()))?;
@@ -542,6 +563,36 @@ impl Engine {
         Ok(columns)
     }
 
+    /// The rows of `dataset` whose text columns match `query`, best first (BM25, English
+    /// stemming), at most `limit`, with a `score` column. The index is built on first use
+    /// and rebuilt after the dataset is registered again.
+    pub fn search(
+        &self,
+        dataset: &str,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<RecordBatch>, EngineError> {
+        self.load_extension("fts")?;
+        if !self.search_indexes.borrow().contains(dataset) {
+            let text: Vec<String> = self
+                .schema(dataset)?
+                .into_iter()
+                .filter(|c| dv_sql::search::is_text_type(&c.data_type))
+                .map(|c| c.name)
+                .collect();
+            if text.is_empty() {
+                return Err(EngineError::InvalidSpec(format!(
+                    "dataset '{dataset}' has no text columns to search"
+                )));
+            }
+            for statement in dv_sql::search::index_sql(dataset, &text) {
+                self.conn.execute_batch(&statement)?;
+            }
+            self.search_indexes.borrow_mut().insert(dataset.to_string());
+        }
+        self.query(&dv_sql::search::query_sql(dataset, query, limit))
+    }
+
     /// Runs DuckDB's `SUMMARIZE` over a relation (per-column statistics).
     pub fn profile(&self, relation: &str) -> Result<Vec<RecordBatch>, EngineError> {
         self.query(&format!("SUMMARIZE {}", sql::quote_ident(relation)))
@@ -580,6 +631,9 @@ impl Engine {
     /// Compiles a visual against its dataset's columns. The visual must already have
     /// its parameters bound (see `dv_core::bind_visual`).
     pub fn compile(&self, visual: &Visual) -> Result<String, EngineError> {
+        if visual.needs_text_search() {
+            self.load_extension("fts")?;
+        }
         let columns: Vec<String> = self
             .schema(&visual.dataset)?
             .into_iter()
@@ -623,11 +677,22 @@ impl Engine {
     }
 }
 
+/// The DuckDB extension a file format's reader comes from, when it is not built in.
+fn reader_extension(format: FileFormat) -> Option<&'static str> {
+    match format {
+        FileFormat::Xlsx => Some("excel"),
+        FileFormat::Geo => Some("spatial"),
+        FileFormat::Csv | FileFormat::Parquet | FileFormat::Json | FileFormat::Arrow => None,
+    }
+}
+
 fn reader_function(format: FileFormat) -> Result<&'static str, EngineError> {
     match format {
         FileFormat::Csv => Ok("read_csv_auto"),
         FileFormat::Parquet => Ok("read_parquet"),
         FileFormat::Json => Ok("read_json_auto"),
+        FileFormat::Xlsx => Ok("read_xlsx"),
+        FileFormat::Geo => Ok("ST_Read"),
         FileFormat::Arrow => Err(EngineError::Unsupported(
             "Arrow IPC files are registered by Engine::register_arrow_file".into(),
         )),
@@ -646,6 +711,8 @@ pub fn infer_format(path: &Path) -> Result<FileFormat, EngineError> {
         "parquet" | "pq" => Ok(FileFormat::Parquet),
         "json" | "jsonl" | "ndjson" => Ok(FileFormat::Json),
         "arrow" | "feather" | "ipc" => Ok(FileFormat::Arrow),
+        "xlsx" => Ok(FileFormat::Xlsx),
+        "geojson" | "gpkg" | "shp" | "kml" | "fgb" => Ok(FileFormat::Geo),
         _ => Err(EngineError::Unsupported(format!(
             "cannot infer file format from '{}'",
             path.display()

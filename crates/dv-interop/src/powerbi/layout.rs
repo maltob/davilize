@@ -190,6 +190,14 @@ pub(crate) fn filter_definition(filter: &FilterSpec) -> Option<(Value, &'static 
             json!({ "Not": { "Expression": comparison(0, &target, &Value::Null) } }),
             "Advanced",
         ),
+        // Power BI has no stemmed word search; "contains" the text is the nearest filter.
+        FilterOp::Matches => (
+            json!({ "Contains": {
+                "Left": target,
+                "Right": literal(filter.values.first()?),
+            } }),
+            "Advanced",
+        ),
     };
     Some((
         json!({

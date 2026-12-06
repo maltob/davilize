@@ -83,26 +83,44 @@ export interface TableState {
 }
 
 /** Loads the preview or the profile of a dataset, ignoring stale responses. */
-export function useDatasetTable(dataset: string | null, mode: "preview" | "profile"): TableState {
+export function useDatasetTable(
+  dataset: string | null,
+  mode: "preview" | "profile" | "search",
+  query = "",
+): TableState {
   const [state, setState] = useState<TableState>({ loading: false, table: null, error: null });
+  const words = mode === "search" ? query.trim() : "";
   useEffect(() => {
-    if (!dataset) {
+    if (!dataset || (mode === "search" && !words)) {
       setState({ loading: false, table: null, error: null });
       return;
     }
     let current = true;
     setState({ loading: true, table: null, error: null });
-    const request = mode === "preview" ? api.previewDataset(dataset, 500) : api.profileDataset(dataset);
-    request
-      .then((table) => {
-        if (current) setState({ loading: false, table, error: null });
-      })
-      .catch((err: unknown) => {
-        if (current) setState({ loading: false, table: null, error: toApiError(err) });
-      });
+    // A search waits for typing to pause.
+    const timer = setTimeout(
+      () => {
+        Promise.resolve()
+          .then(() =>
+            mode === "preview"
+              ? api.previewDataset(dataset, 500)
+              : mode === "profile"
+                ? api.profileDataset(dataset)
+                : api.searchDataset(dataset, words, 500),
+          )
+          .then((table) => {
+            if (current) setState({ loading: false, table, error: null });
+          })
+          .catch((err: unknown) => {
+            if (current) setState({ loading: false, table: null, error: toApiError(err) });
+          });
+      },
+      mode === "search" ? 300 : 0,
+    );
     return () => {
       current = false;
+      clearTimeout(timer);
     };
-  }, [dataset, mode]);
+  }, [dataset, mode, words]);
   return state;
 }

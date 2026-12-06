@@ -192,7 +192,8 @@ export default function App() {
   const [activeDataset, setActiveDataset] = useState<string | null>(null);
   const [draft, setDraft] = useState<Visual | null>(null);
   const [view, setView] = useState<View>("builder");
-  const [bottomTab, setBottomTab] = useState<"preview" | "profile">("preview");
+  const [bottomTab, setBottomTab] = useState<"preview" | "profile" | "search">("preview");
+  const [searchText, setSearchText] = useState("");
   // The data preview is closed until asked for, so a big file is not read just to open a chart.
   const [dataOpen, setDataOpen] = useState(false);
   const [chartDrag, setChartDrag] = useState(false);
@@ -220,7 +221,7 @@ export default function App() {
   const paramIssues = useMemo(() => parameterIssues(report.parameters, paramValues), [report.parameters, paramValues]);
   const paramsBlocked = Object.keys(paramIssues).length > 0;
   const render = useRender(draft, 250, report.parameters, paramValues, paramsBlocked);
-  const table = useDatasetTable(dataOpen ? activeDataset : null, bottomTab);
+  const table = useDatasetTable(dataOpen ? activeDataset : null, bottomTab, searchText);
 
   const savedVisual = draft ? report.visuals.find((v) => v.id === draft.id) : undefined;
   // How many values the field on Columns has in the drawn chart, for choosing between bars and a pie.
@@ -1274,7 +1275,7 @@ export default function App() {
                         </button>
                         {dataOpen && (
                           <div role="group" aria-label="Data views" className="flex gap-1">
-                            {(["preview", "profile"] as const).map((mode) => (
+                            {(["preview", "profile", "search"] as const).map((mode) => (
                               <button
                                 key={mode}
                                 type="button"
@@ -1284,14 +1285,40 @@ export default function App() {
                                   bottomTab === mode ? "bg-accent/15" : "text-muted hover:text-text"
                                 }`}
                               >
-                                {mode === "preview" ? "Preview (first 500 rows)" : "Column profile"}
+                                {mode === "preview" ? "Preview (first 500 rows)" : mode === "profile" ? "Column profile" : "Search"}
                               </button>
                             ))}
                           </div>
                         )}
                       </div>
+                      {dataOpen && bottomTab === "search" && (
+                        <div className="flex items-center gap-2">
+                          <label htmlFor="data-search" className="text-xs text-muted">
+                            Find rows with the words
+                          </label>
+                          <input
+                            id="data-search"
+                            type="search"
+                            value={searchText}
+                            onChange={(e) => setSearchText(e.target.value)}
+                            placeholder="late delivery"
+                            className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1 text-sm focus-visible:outline-2 focus-visible:outline-accent"
+                          />
+                        </div>
+                      )}
                       {dataOpen && (
                         <div id="data-drawer" className="h-72 min-h-0">
+                          {bottomTab === "search" && !searchText.trim() && (
+                            <p className="text-sm text-muted">
+                              Searches every text column, best matches first. Words match their other forms: "deliveries" finds
+                              "delivery".
+                            </p>
+                          )}
+                          {bottomTab === "search" && table.table && table.table.rows.length === 0 && (
+                            <p className="text-sm text-muted" role="status">
+                              No rows have these words.
+                            </p>
+                          )}
                           {table.loading && (
                             <p className="flex items-center gap-2 text-sm text-muted" role="status">
                               <span className="spinner" aria-hidden="true" /> Loading
@@ -1303,7 +1330,10 @@ export default function App() {
                             </p>
                           )}
                           {table.table && (
-                            <DataGrid table={table.table} label={bottomTab === "preview" ? "Data preview" : "Column profile"} />
+                            <DataGrid
+                              table={table.table}
+                              label={bottomTab === "preview" ? "Data preview" : bottomTab === "profile" ? "Column profile" : "Search results"}
+                            />
                           )}
                         </div>
                       )}
@@ -1635,7 +1665,7 @@ function EmptyState({ hasData, onAddFiles }: { hasData: boolean; onAddFiles: () 
       <p className="text-sm text-muted">
         {hasData
           ? "Select a dataset in the data panel to build a chart from its fields."
-          : "Add a CSV, Parquet, JSON or Arrow file. The data stays on this machine."}
+          : "Add a CSV, Excel, Parquet, JSON, Arrow or geographic file. The data stays on this machine."}
       </p>
       {!hasData && (
         <button type="button" className={primary} onClick={onAddFiles}>

@@ -606,6 +606,13 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
         ChartType::Scatter => "Circle",
         ChartType::Table | ChartType::Kpi => "Text",
         ChartType::Heatmap => "Square",
+        ChartType::Map => {
+            warnings.push(format!(
+                "map '{}' was exported as circles; in Tableau, set its fields' geographic roles to draw a map",
+                visual.title
+            ));
+            "Circle"
+        }
     };
 
     let shelf = |entries: &[Entry]| -> String {

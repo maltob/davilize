@@ -337,6 +337,12 @@ pub enum FileFormat {
     Parquet,
     Arrow,
     Json,
+    /// An Excel workbook (`.xlsx`): the first sheet, with a header row. Read by DuckDB's
+    /// `excel` extension.
+    Xlsx,
+    /// A geographic file (GeoJSON, GeoPackage, Shapefile, KML, FlatGeobuf), read by DuckDB's
+    /// `spatial` extension. Its geometry column is named `geom`.
+    Geo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -622,6 +628,11 @@ pub enum ChartType {
     /// How a total builds up: each category on x adds or takes away its measure on y,
     /// ending with a total bar.
     Waterfall,
+    /// A map. With a number on x (longitude) and y (latitude): one point per row, coloured
+    /// and sized by color and size. With GeoJSON text on x (a geo file's `geom`): one shape
+    /// per row, coloured by color. Drawn on a blank background (no map tiles: nothing is
+    /// fetched from other sites).
+    Map,
 }
 
 /// Maps fields to visual channels. Values are field names or measure aliases.
@@ -724,6 +735,16 @@ pub enum FilterOp {
     Between,
     IsNull,
     IsNotNull,
+    /// Text search: rows whose text holds every word of the one value, compared by word stem
+    /// ("deliveries" matches "delivery"). Row scope only. Uses DuckDB's `fts` extension.
+    Matches,
+}
+
+impl Visual {
+    /// Whether running this visual needs DuckDB's `fts` extension (a `matches` filter).
+    pub fn needs_text_search(&self) -> bool {
+        self.filters.iter().any(|f| f.op == FilterOp::Matches)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

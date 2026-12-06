@@ -466,6 +466,31 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
             }
             "tableEx"
         }
+        ChartType::Map if enc.y.is_some() => {
+            put(b, "Longitude", &enc.x, &mut roles, &mut used);
+            put(b, "Latitude", &enc.y, &mut roles, &mut used);
+            put(b, "Size", &enc.size, &mut roles, &mut used);
+            if !is_measure(&enc.color) {
+                put(b, "Category", &enc.color, &mut roles, &mut used);
+            }
+            "map"
+        }
+        ChartType::Map => {
+            b.warn(format!(
+                "map '{}' draws shapes from a geo file, which Power BI cannot read from a field; it became a table",
+                visual.id
+            ));
+            put(b, "Values", &enc.color, &mut roles, &mut used);
+            for d in &visual.dimensions {
+                if Some(d) != enc.x.as_ref() {
+                    put(b, "Values", &Some(d.clone()), &mut roles, &mut used);
+                }
+            }
+            for m in &visual.measures {
+                put(b, "Values", &Some(m.output_name()), &mut roles, &mut used);
+            }
+            "tableEx"
+        }
         ChartType::Heatmap => {
             b.warn(format!(
                 "heatmap '{}' became a matrix; add conditional formatting in Power BI for the colors",

@@ -34,6 +34,13 @@ interface DvWasm {
   ): string;
   export_xlsx(visualsJson: string, results: Uint8Array, lengthsJson: string): Uint8Array;
   xlsx_error(visualsJson: string, results: Uint8Array, lengthsJson: string): string;
+  render_add_font(data: Uint8Array, sansSerif: boolean): void;
+  search_index_sql(dataset: string, textColumnsJson: string): string;
+  search_query_sql(dataset: string, query: string, limit: number): string;
+  search_is_text_type(dataType: string): boolean;
+  source_select_list(format: string): string;
+  export_graphic(visualJson: string, ipc: Uint8Array, kind: "png" | "pdf"): Uint8Array;
+  graphic_error(visualJson: string, ipc: Uint8Array, kind: "png" | "pdf"): string;
   vfs_clear(): void;
   vfs_put(path: string, bytes: Uint8Array): void;
   vfs_take(path: string): Uint8Array | undefined;

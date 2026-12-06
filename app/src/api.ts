@@ -26,7 +26,9 @@ import {
   pickReportWeb,
 } from "./web/files";
 
-export const DATA_EXTENSIONS = ["csv", "parquet", "json", "jsonl", "ndjson", "arrow", "feather", "ipc"];
+export const DATA_EXTENSIONS = ["csv", "parquet", "json", "jsonl", "ndjson", "arrow", "feather", "ipc", "xlsx"];
+/** Geographic files (read by DuckDB's spatial extension). A Shapefile needs its .shx and .dbf beside it. */
+export const GEO_EXTENSIONS = ["geojson", "gpkg", "shp", "shx", "dbf", "prj", "cpg", "kml", "fgb"];
 
 export function toApiError(error: unknown): ApiError {
   if (typeof error === "object" && error !== null && "kind" in error && "message" in error) {
@@ -44,6 +46,8 @@ const tauriApi = {
   saveReport: (path: string, report: Report) => invoke<Report>("save_report", { path, report }),
   previewDataset: (dataset: string, limit: number) =>
     invoke<QueryTable>("preview_dataset", { dataset, limit }),
+  searchDataset: (dataset: string, query: string, limit: number) =>
+    invoke<QueryTable>("search_dataset", { dataset, query, limit }),
   profileDataset: (dataset: string) => invoke<QueryTable>("profile_dataset", { dataset }),
   /** `values` maps parameter names to the text the user entered; missing names use defaults. */
   renderVisual: (visual: Visual, parameters: Parameter[], values: Record<string, string>) =>
@@ -71,10 +75,10 @@ export const api: typeof tauriApi = isWeb ? (webApi as typeof tauriApi) : tauriA
 
 /** Native dialogs. Each returns null when the user cancels. */
 export async function pickDataFiles(): Promise<string[] | null> {
-  if (isWeb) return pickDataFilesWeb(DATA_EXTENSIONS);
+  if (isWeb) return pickDataFilesWeb([...DATA_EXTENSIONS, ...GEO_EXTENSIONS]);
   const picked = await open({
     multiple: true,
-    filters: [{ name: "Data files", extensions: DATA_EXTENSIONS }],
+    filters: [{ name: "Data files", extensions: [...DATA_EXTENSIONS, ...GEO_EXTENSIONS] }],
   });
   return normalize(picked);
 }

@@ -1212,3 +1212,69 @@ fn kpi_gauge_fills_a_half_circle_up_to_the_value() {
     assert!(svg.contains(">100<"));
     assert_eq!(crate::chart_summary(&rendered), "total: 73. Gauge to 100.");
 }
+
+fn shapes_data() -> RecordBatch {
+    batch(vec![
+        (
+            "geom",
+            Arc::new(StringArray::from(vec![
+                r#"{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}"#,
+                r#"{"type":"Polygon","coordinates":[[[10,0],[20,0],[20,10],[10,10],[10,0]]]}"#,
+            ])) as ArrayRef,
+        ),
+        (
+            "total",
+            Arc::new(Float64Array::from(vec![1.0, 9.0])) as ArrayRef,
+        ),
+    ])
+}
+
+fn shapes_visual() -> Visual {
+    let e = Encodings {
+        x: Some("geom".into()),
+        y: None,
+        color: Some("total".into()),
+        size: None,
+    };
+    visual("m", ChartType::Map, e)
+}
+
+#[test]
+fn map_spec_draws_geojson_shapes_in_a_projection() {
+    let spec = prepare(&shapes_visual(), &[shapes_data()]).unwrap().spec;
+    let text = spec.to_string();
+    assert!(text.contains("geoshape"), "{text}");
+    assert!(text.contains("mercator"), "{text}");
+    assert_eq!(spec["usermeta"]["chart"], "map");
+    // GeoJSON's counter-clockwise outer ring is turned clockwise for d3-geo.
+    let ring = &spec["data"]["values"][0]["__shape"]["geometry"]["coordinates"][0];
+    assert_eq!(ring[1], json!([0, 10]), "{ring}");
+}
+
+#[test]
+fn svg_map_fills_shapes_on_a_viridis_scale() {
+    let text = svg::render(&prepare(&shapes_visual(), &[shapes_data()]).unwrap()).unwrap();
+    assert_eq!(text.matches("<path d=\"M").count(), 2, "{text}");
+    assert!(text.contains("fill=\"#440154\"") && text.contains("fill=\"#fde725\""));
+    assert!(text.contains(">total</text>"));
+}
+
+#[test]
+fn svg_map_draws_points_at_longitude_and_latitude() {
+    let data = batch(vec![
+        (
+            "lon",
+            Arc::new(Float64Array::from(vec![-0.1, 2.35, 13.4])) as ArrayRef,
+        ),
+        (
+            "lat",
+            Arc::new(Float64Array::from(vec![51.5, 48.85, 52.5])) as ArrayRef,
+        ),
+    ]);
+    let v = visual("p", ChartType::Map, enc("lon", "lat"));
+    let rendered = prepare(&v, &[data]).unwrap();
+    let text = svg::render(&rendered).unwrap();
+    assert_eq!(text.matches("<circle").count(), 3, "{text}");
+    assert!(rendered.spec.to_string().contains("longitude"));
+    assert!(crate::summary::chart_summary(&rendered).starts_with("Map: 3 points"));
+}

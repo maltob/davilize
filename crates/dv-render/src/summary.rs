@@ -28,8 +28,21 @@ pub fn chart_summary(rendered: &Rendered) -> String {
         ChartType::Combo => combo(rendered),
         ChartType::Waterfall => waterfall(rendered),
         ChartType::Boxplot => boxplot(rendered),
+        ChartType::Map => map(rendered),
     };
     cap(&text)
+}
+
+/// How many places a map shows, and what colours them.
+fn map(rendered: &Rendered) -> String {
+    let enc = &rendered.encodings;
+    let n = rendered.table.rows.len();
+    let what = if enc.y.is_some() { "point" } else { "shape" };
+    let mut out = format!("Map: {n} {what}{}.", if n == 1 { "" } else { "s" });
+    if let Some(color) = &enc.color {
+        out.push_str(&format!(" Coloured by {color}."));
+    }
+    out
 }
 
 /// Bars and a line: both measures by the category, with the bars' highest and lowest.

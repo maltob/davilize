@@ -289,7 +289,15 @@ fn read_archive(
 #[cfg(feature = "pbix")]
 fn read_datamodel(path: &Path, warnings: &mut Vec<String>) -> Option<Model> {
     use ripbi_core::{ColumnKind, PartitionSource};
-    let ingested = ripbi_core::ingest::semantic_model(path)
+    // On disk the model is decoded through a scratch file. The browser has no file system,
+    // so there the archive is read from the in-memory store and decoded in memory.
+    #[cfg(not(target_arch = "wasm32"))]
+    let ingested = ripbi_core::ingest::semantic_model(path);
+    #[cfg(target_arch = "wasm32")]
+    let ingested = crate::fsx::read(path)
+        .map_err(ripbi_core::Error::from)
+        .and_then(|bytes| ripbi_core::ingest::semantic_model_from_archive_bytes(&bytes, path));
+    let ingested = ingested
         .map_err(|e| warnings.push(format!("the .pbix data model could not be decoded: {e}")))
         .ok()?;
     let db = ingested.value;

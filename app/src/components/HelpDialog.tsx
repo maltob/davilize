@@ -12,7 +12,7 @@ export const SHORTCUTS: { keys: string; action: string }[] = [
 ];
 
 const GLOSSARY: { term: string; meaning: string }[] = [
-  { term: "Data", meaning: "The files you add, such as CSV, Parquet, JSON or Arrow. Each file becomes a dataset." },
+  { term: "Data", meaning: "The files you add, such as CSV, Excel, Parquet, JSON, Arrow or geographic files. Each file becomes a dataset." },
   { term: "Field", meaning: "A column in a dataset, listed in the data panel." },
   { term: "Dimension", meaning: "A field that groups or labels results, such as region or month." },
   { term: "Measure", meaning: "A number that is summed, counted or averaged, such as revenue." },

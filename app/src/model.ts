@@ -62,6 +62,7 @@ export const CHART_TYPES: { value: Visual["chart"]; label: string }[] = [
   { value: "boxplot", label: "Box plot" },
   { value: "heatmap", label: "Heatmap" },
   { value: "waterfall", label: "Waterfall" },
+  { value: "map", label: "Map" },
   { value: "kpi", label: "KPI" },
   { value: "table", label: "Table" },
 ];
@@ -77,6 +78,7 @@ export function slotInfo(chart: Visual["chart"], slot: Slot): { label: string; h
 export function markSlots(chart: Visual["chart"]): Slot[] {
   switch (chart) {
     case "scatter":
+    case "map":
       return ["color", "size"];
     case "combo":
       return ["size"];
@@ -136,6 +138,7 @@ export const FILTER_OPS: { value: FilterOp; label: string; slots: ValueSlots }[]
   { value: "between", label: "is between (inclusive)", slots: "two" },
   { value: "is_null", label: "is empty", slots: "none" },
   { value: "is_not_null", label: "is not empty", slots: "none" },
+  { value: "matches", label: "has the words", slots: "one" },
 ];
 
 export const FILTER_SCOPES: { value: FilterScope; label: string }[] = [
@@ -287,6 +290,9 @@ export function emptyChartHint(chart: ChartType, slots: Partial<Record<Slot, unk
       if (!slots.color) return "Add a measure to Color to draw this chart.";
       if (!slots.x || !slots.y) return "Add a field to Columns and Rows to draw this chart.";
       return null;
+    case "map":
+      if (!slots.x) return "Add the geometry of a geo file, or a longitude, to Columns to draw a map.";
+      return null;
     case "table":
       return slots.x || slots.y ? null : "Add a field to Columns or Rows to draw this table.";
   }
@@ -358,6 +364,8 @@ export function expectedKind(chart: Visual["chart"], slot: Slot): Pill["kind"] |
       return slot === "color" ? "dimension" : "measure";
     case "heatmap":
       return slot === "color" ? "measure" : slot === "size" ? "measure" : "dimension";
+    case "map":
+      return slot === "size" ? "measure" : slot === "color" ? null : "dimension";
     case "table":
       return null;
   }
@@ -981,6 +989,8 @@ export function describeFilter(filter: Filter): string {
       return `${filter.field} is empty`;
     case "is_not_null":
       return `${filter.field} is not empty`;
+    case "matches":
+      return `${filter.field} has "${values[0] ?? "…"}"`;
     default: {
       const op = FILTER_OPS.find((o) => o.value === filter.op)?.label ?? filter.op;
       return `${filter.field} ${op} ${values[0] ?? "…"}`;

@@ -103,6 +103,8 @@ pub const ALLOWED_FUNCTIONS: &[&str] = &[
     "make_date",
     "strftime",
     "strptime",
+    // Time zones (ICU): timezone('America/New_York', ts). Sessions run in UTC.
+    "timezone",
 ];
 
 /// Types allowed as CAST targets (uppercase).
@@ -129,6 +131,8 @@ pub const ALLOWED_TYPES: &[&str] = &[
     "DATE",
     "TIME",
     "TIMESTAMP",
+    "TIMESTAMPTZ",
+    "TIMESTAMP WITH TIME ZONE",
     "INTERVAL",
 ];
 
@@ -376,7 +380,9 @@ fn check_function(node: &Value) -> Result<(), String> {
         return Err(format!("operator '{name}' is not allowed"));
     }
     let lower = name.to_ascii_lowercase();
-    if ALLOWED_FUNCTIONS.contains(&lower.as_str()) {
+    if ALLOWED_FUNCTIONS.contains(&lower.as_str())
+        || crate::geo::SPATIAL_FUNCTIONS.contains(&lower.as_str())
+    {
         Ok(())
     } else {
         Err(format!(

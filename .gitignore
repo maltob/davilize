@@ -48,3 +48,6 @@ bash.exe.stackdump
 # Browser test output
 /app/playwright-report/
 /app/test-results/
+
+# DuckDB extensions for the web version (scripts/fetch-duckdb-extensions.sh)
+/app/public/duckdb-extensions/

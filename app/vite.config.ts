@@ -29,7 +29,14 @@ function serviceWorker(): Plugin {
         }
       };
       walk(outDir);
-      const precache = files.filter((f) => f !== "sw.js");
+      // Large DuckDB extensions marked on-demand in scripts/duckdb-extensions.txt are not stored on
+      // the first visit: the service worker keeps them the first time a report fetches them.
+      const onDemand = readFileSync(resolve("../scripts/duckdb-extensions.txt"), "utf8")
+        .split(/\r?\n/)
+        .map((line) => line.trim().split(/\s+/))
+        .filter(([name, mode]) => name && !name.startsWith("#") && mode === "on-demand")
+        .map(([name]) => `${name}.duckdb_extension.wasm`);
+      const precache = files.filter((f) => f !== "sw.js" && !onDemand.some((name) => f.endsWith(`/${name}`)));
       const hash = createHash("sha256");
       for (const file of precache) {
         hash.update(file);

@@ -93,8 +93,9 @@ code, built for WebAssembly. The converters read and write through `dv_interop::
 import and collects the files an export wrote.
 
 Works: import and export of `.twb`, `.twbx`, `.pbit` and Power BI Project folders (a folder
-downloads as a zip), `.pbix` export (data included), and `.pbix` import of the report pages.
-Not available: reading a `.pbix` data model, because `ripbi-core` reads it from file paths.
+downloads as a zip), and `.pbix` import and export (data included). A `.pbix` data model is
+decoded in memory by a patched `ripbi-core` (see `vendor/ripbi-core/PATCHED.md`), since the
+released crate reads it through a file path and a scratch file.
 Calculated fields from an imported file are checked against the allowlist in the page, one at a
 time, and dropped with a warning when refused, as the desktop app does.
 

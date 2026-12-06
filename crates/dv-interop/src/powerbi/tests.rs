@@ -460,3 +460,33 @@ fn a_real_pbix_model_is_read_without_placeholders() {
     assert_eq!(imported.report.visuals[0].dataset, "sales_managed");
     imported.report.validate().unwrap();
 }
+
+/// The browser reads a .pbix model from memory; it must see what the file reader sees.
+#[test]
+fn a_pbix_model_reads_the_same_from_memory() {
+    let report = load("sample_joined.dvz");
+    let dir = tempfile::tempdir().unwrap();
+    let pbix = dir.path().join("x.pbix");
+    super::export_pbix(&report, &examples(), &pbix, &Default::default()).unwrap();
+
+    let from_file = ripbi_core::ingest::semantic_model(&pbix).unwrap().value;
+    let bytes = std::fs::read(&pbix).unwrap();
+    let from_memory = ripbi_core::ingest::semantic_model_from_archive_bytes(&bytes, &pbix)
+        .unwrap()
+        .value;
+    let shape = |m: &ripbi_core::TabularDatabase| {
+        m.tables
+            .iter()
+            .map(|t| {
+                let columns: Vec<String> = t.columns.iter().map(|c| c.name.clone()).collect();
+                (t.name.clone(), columns)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shape(&from_file), shape(&from_memory));
+    assert_eq!(
+        from_file.relationships.len(),
+        from_memory.relationships.len()
+    );
+    assert!(!from_memory.relationships.is_empty());
+}

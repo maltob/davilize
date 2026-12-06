@@ -1,9 +1,9 @@
 // DuckDB-Wasm, served with the app (no CDN), so the page works offline once it is cached by the
-// service worker. Only the "eh" build is shipped: every current browser supports WebAssembly
-// exceptions. The library loads on first use, in its own chunk.
+// service worker. Only the "base" build is shipped (WebAssembly exceptions, no threads): every
+// current browser supports it, and the threads build needs cross-origin isolation. The library loads on first use, in its own chunk.
 
-import engine from "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url";
-import worker from "@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url";
+import engine from "@duckdb/duckdb-wasm/dist/duckdb-base.wasm?url";
+import worker from "@duckdb/duckdb-wasm/dist/duckdb-browser-base.worker.js?url";
 
 import { setEngineStarting } from "./status";
 
@@ -24,15 +24,55 @@ export function duck(): Promise<Duck> {
       const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), new Worker(worker));
       await db.instantiate(engine);
       const conn = await db.connect();
-      // Extensions DuckDB loads on demand (json, for json_serialize_sql in the SQL checks) come
-      // from this site, not extensions.duckdb.org: the page makes no requests to other sites and
-      // works offline. The files live in public/duckdb-extensions/<version>/wasm_eh/, copied from
-      // extensions.duckdb.org; when @duckdb/duckdb-wasm moves to a new DuckDB version, add that
-      // version's folder (the e2e test "the page makes no requests to other sites" catches a miss).
+      // Extensions (json, parquet, excel, icu, fts, spatial) come from this site, not
+      // extensions.duckdb.org: the page makes no requests to other sites and works offline. The
+      // build puts them in public/duckdb-extensions/<version>/wasm_eh/ (see
+      // scripts/duckdb-extensions.txt, which also says which ones the first visit stores).
       const repository = new URL("duckdb-extensions", document.baseURI).href;
       await conn.query(`SET custom_extension_repository = '${repository.replace(/'/g, "''")}'`);
+      // Time zones, in UTC as on the desktop, so a report gives the same result everywhere.
+      try {
+        await conn.query("LOAD icu");
+        await conn.query("SET TimeZone = 'UTC'");
+      } catch {
+        // Without ICU everything else works; TIMESTAMPTZ values show in UTC anyway.
+      }
       return { db, conn, arrow, duckdb };
     })().finally(() => setEngineStarting(false));
   }
   return loading;
+}
+
+const extensions = new Map<string, Promise<void>>();
+
+/**
+ * Loads a DuckDB extension once, from this site. Large ones (fts, spatial) are only fetched here,
+ * the first time a report needs them; the service worker then keeps them for offline use.
+ */
+export function loadExtension(name: "excel" | "fts" | "spatial"): Promise<void> {
+  let loaded = extensions.get(name);
+  if (!loaded) {
+    loaded = (async () => {
+      const { conn } = await duck();
+      try {
+        await conn.query(`LOAD ${name}`);
+      } catch {
+        await conn.query(`INSTALL ${name}`);
+        await conn.query(`LOAD ${name}`);
+      }
+    })();
+    loaded.catch(() => extensions.delete(name));
+    extensions.set(name, loaded);
+  }
+  return loaded;
+}
+
+/**
+ * Starts loading an extension without waiting for it, when the page is idle, so it is ready by
+ * the time it is used. Failures are left for the real use to report.
+ */
+export function preloadExtension(name: "fts" | "spatial"): void {
+  const start = () => void loadExtension(name).catch(() => undefined);
+  if ("requestIdleCallback" in window) window.requestIdleCallback(start, { timeout: 5000 });
+  else setTimeout(start, 1000);
 }

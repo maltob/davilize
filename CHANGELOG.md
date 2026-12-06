@@ -2,9 +2,14 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
-## Unreleased
+## 0.4.0 (2026-12-06)
 
 ### Added
+- Excel workbooks (`.xlsx`) and geographic files (GeoJSON, GeoPackage, shapefile, KML, FlatGeobuf) as data sources, with DuckDB's spatial functions in dataset SQL and calculated fields.
+- Map chart: shapes from a geographic file, or points from longitude and latitude, in the app and in every export. Power BI export turns point maps into a map visual and shape maps into a table; Tableau export uses circles.
+- "Has the words" filter (`matches`), which finds other forms of a word, and a search box that ranks a dataset's rows by its text columns.
+- Time zones: `timezone()` and `TIMESTAMPTZ`; sessions run in UTC on every platform.
+- The web version reads Parquet, imports a Power BI file's data model, and writes PNG and PDF with the same renderer as the desktop. It runs DuckDB 2.0.1, like the desktop; its text-search and spatial extensions load the first time a report needs them.
 - The command line has a written contract: commands, flags, accepted values and exit codes are listed in [docs/cli.md](docs/cli.md) and checked by a test, so a change that removes or renames any of them fails the build.
 - Report compatibility fixtures: reports saved by 0.1 and 0.3 are opened and re-saved by the test suite, and must keep every field.
 - [Getting started](docs/getting-started.md) guide.

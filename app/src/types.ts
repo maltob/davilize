@@ -13,6 +13,7 @@ export type ChartType =
   | "boxplot"
   | "heatmap"
   | "waterfall"
+  | "map"
   | "kpi"
   | "table";
 
@@ -50,7 +51,8 @@ export type FilterOp =
   | "in"
   | "between"
   | "is_null"
-  | "is_not_null";
+  | "is_not_null"
+  | "matches";
 /** `row` filters dataset rows before grouping (WHERE); `aggregate` filters measure totals (HAVING). */
 export type FilterScope = "row" | "aggregate";
 export type ParamType = "string" | "number" | "integer" | "boolean" | "date";
@@ -106,7 +108,7 @@ export interface Visual {
 }
 
 export type Source =
-  | { name: string; type: "file"; path: string; format: "csv" | "parquet" | "arrow" | "json" }
+  | { name: string; type: "file"; path: string; format: "csv" | "parquet" | "arrow" | "json" | "xlsx" | "geo" }
   | { name: string; type: "database"; kind: "sqlite" | "postgres"; connection: string };
 
 /** A column computed per row from an expression over earlier columns (see docs/reports.md). */

@@ -158,7 +158,7 @@ export function FilterRow({
           value={filter.op}
           onChange={(e) => changeOp(e.target.value as FilterOp)}
         >
-          {FILTER_OPS.map((o) => (
+          {FILTER_OPS.filter((o) => scope === "row" || o.value !== "matches").map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>

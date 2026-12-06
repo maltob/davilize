@@ -8,8 +8,8 @@ Status: early (version 0.3). It works end to end on the paths listed below, but 
 
 ## What it does
 
-- **Reads data** from CSV, Parquet, Arrow IPC and JSON files, and from SQLite and PostgreSQL databases. Queries run in an embedded DuckDB, which spills to disk, so data larger than memory is fine. Aggregation is pushed down to SQL. Column types come from DuckDB's detection, and text columns in a CSV are also read as numbers or dates when their first 100 values say so (`$1,234.50`, `12%`, `(300)`, `n/a` among numbers, `Jan 5, 2025`); codes with leading zeros stay text. A chart never sums text: dropping a text field on a measure shelf counts it instead.
-- **Designs reports** in the app: pick fields, drop them on shelves, and get a bar, line, area, combo, pie, treemap, scatter, histogram, box plot, heatmap, waterfall, KPI (or gauge) or table chart, with suggestions for which suits your fields. Add filters (on rows or on aggregates), calculated fields and typed parameters.
+- **Reads data** from CSV, Parquet, Arrow IPC, JSON and Excel (.xlsx) files, geographic files (GeoJSON, GeoPackage, shapefile, KML, FlatGeobuf), and from SQLite and PostgreSQL databases. Queries run in an embedded DuckDB, which spills to disk, so data larger than memory is fine. Aggregation is pushed down to SQL. Column types come from DuckDB's detection, and text columns in a CSV are also read as numbers or dates when their first 100 values say so (`$1,234.50`, `12%`, `(300)`, `n/a` among numbers, `Jan 5, 2025`); codes with leading zeros stay text. A chart never sums text: dropping a text field on a measure shelf counts it instead.
+- **Designs reports** in the app: pick fields, drop them on shelves, and get a bar, line, area, combo, pie, treemap, scatter, histogram, box plot, heatmap, waterfall, map, KPI (or gauge) or table chart, with suggestions for which suits your fields. Add filters (on rows or on aggregates, including "has the words", which matches other forms of a word), calculated fields and typed parameters, and search a dataset's text columns from the data view.
 - **Joins datasets** on matching columns, as inner, left, right or full joins, in the app or in the report file. A joined dataset can join others, and fields and charts use it like any other dataset.
 - **Lays out dashboards** on a grid, with drag and keyboard editing and filters shared across visuals.
 - **Exports** to HTML (interactive, optionally fully offline), SVG, PNG, PDF, CSV, Parquet and XLSX.
@@ -106,22 +106,16 @@ Not built yet: multi-user features, a Python bridge, and more connectors (MySQL,
 
 ## Web version
 
-The same app runs in a browser at <https://maltob.github.io/davilize/>, with no install and no upload: queries run in [DuckDB-Wasm](https://github.com/duckdb/duckdb-wasm), and the rest of the engine is the Rust `dv-wasm` crate compiled to WebAssembly. It shares the SQL compiler, joins, calculated-field checks, chart specs and HTML/XLSX writers with the CLI and the desktop app, so a report gives the same result everywhere.
+The same app runs in a browser at <https://maltob.github.io/davilize/>, with no install and no upload: queries run in [DuckDB-Wasm](https://github.com/duckdb/duckdb-wasm), and the rest of the engine is the Rust `dv-wasm` crate compiled to WebAssembly. It shares the SQL compiler, joins, calculated-field checks, chart specs, PNG and PDF renderer and HTML/XLSX writers with the CLI and the desktop app, so a report gives the same result everywhere.
 
-What works in the browser: opening and saving `.dvz` reports (picked files, saved as downloads), CSV, Parquet, JSON and Arrow data, SQLite database sources, joins, calculated fields, parameters, charts, dashboards with shared filters, export to HTML, Excel, CSV, PNG and PDF (through the print dialog), and importing and exporting Tableau workbooks (`.twb`, `.twbx`) and Power BI files (`.pbit`, project folder, and `.pbix` export with data; `.pbix` import reads the report pages only).
+Everything works in the browser except PostgreSQL sources, publishing and scheduling; those need the desktop app or the CLI. Other differences:
 
-What needs the desktop app or the CLI: PostgreSQL sources (a browser cannot open a database connection), publishing, scheduling, and reading the data model of a `.pbix` (the `ripbi-core` reader works on file paths).
-
-Other differences in the browser:
-
-- **Works offline after the first visit.** DuckDB-Wasm and the app are served from the same place as the page, with no third-party requests, and a service worker stores them. The first visit downloads about 42 MB (about 8 MB compressed), after which the page opens and runs with no network. When a new version is published the page offers a Reload button instead of swapping files under an open report.
-- **Kept in this browser.** Files you pick and reports you save are stored in the browser's private storage (OPFS), so they are still there after a reload; the start page lists them and has a button that clears everything. DuckDB reads stored data files in slices rather than loading them into memory. Where the browser refuses storage (a private window, a full disk), files last for the session only.
-- **Open a report with its data.** A report names its data files, so choose them together with the `.dvz` the first time. After that the browser has them.
-- **SQLite sources.** A report's database source names a connection, and the browser has no environment variables, so choose a file named after the connection (`sample_db.sqlite`, `.sqlite3` or `.db`) together with the report. The whole database is copied into memory while the report is open, and column types follow the declared types (a value that does not fit turns its column into text). DuckDB's own SQLite extension loads in the browser but cannot open files the page provides, so a small WebAssembly SQLite reader is used instead.
-- **Downloads, not folders.** Saving a report and every export is a download, and an export of several files (CSV per chart, PNG, a Power BI project folder) arrives as one zip.
-- **PNG and PDF differ.** PNG is drawn from the chart in the page, so it looks slightly different from the desktop app's renderer. PDF opens the print dialog; choose Save as PDF.
-- **A newer DuckDB than the desktop app.** The browser runs DuckDB-Wasm 1.32 (DuckDB 1.4), while the desktop app and CLI use the latest `duckdb` Rust crate, which is DuckDB 1.2. Reports behave the same, but a few SQL details can differ between them.
-- **Tested in one browser.** It has been run in a Chromium-based browser only.
+- **Offline after the first visit**, which downloads about 13 MB. Nothing is requested from other sites. The text-search (1 MB) and spatial (28 MB) extensions are fetched the first time a report needs them, then kept.
+- **Files stay in this browser** (private storage), so pick a report's data files together with the `.dvz` the first time.
+- **SQLite:** pick a file named after the report's connection (`sample_db.sqlite`). It is read into memory.
+- **Saving and exports are downloads**, several files as one zip.
+- **DuckDB 2.0.1** in both, but the browser uses a DuckDB-Wasm pre-release (`1.33.1-dev128`).
+- **Tested in Chromium-based browsers only.**
 
 ```powershell
 rustup target add wasm32-unknown-unknown

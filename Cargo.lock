@@ -1377,7 +1377,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "davilize-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "duckdb",
  "dv-core",
@@ -1649,7 +1649,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "dv-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "clap",
@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "dv-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "cron",
@@ -1678,7 +1678,7 @@ dependencies = [
 
 [[package]]
 name = "dv-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "arrow",
  "duckdb",
@@ -1691,7 +1691,7 @@ dependencies = [
 
 [[package]]
 name = "dv-interop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dv-core",
  "ripbi-core",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "dv-publish"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "opendal",
@@ -1724,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "dv-render"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "arrow",
  "dv-core",
@@ -1737,7 +1737,7 @@ dependencies = [
 
 [[package]]
 name = "dv-sql"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dv-core",
  "serde_json",
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "dv-wasm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "arrow",
  "chrono",
@@ -5225,8 +5225,6 @@ dependencies = [
 [[package]]
 name = "ripbi-core"
 version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e83213e9bef4f1ee02991e9f10d8c7dc38f9cde0360b58aa134a2cf91b785974"
 dependencies = [
  "flate2",
  "petgraph",

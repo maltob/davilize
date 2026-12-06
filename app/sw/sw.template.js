@@ -50,7 +50,14 @@ self.addEventListener("fetch", (event) => {
         (await cache.match(request, { ignoreSearch: true })) ||
         // Any page of the app is the app: serve the cached start page.
         (request.mode === "navigate" ? await cache.match(new URL("index.html", scope)) : undefined);
-      return hit || fetch(request);
+      if (hit) return hit;
+      const response = await fetch(request);
+      // Large DuckDB extensions are not stored on the first visit (see PRECACHE); keep one the
+      // first time a report loads it, so it works offline from then on.
+      if (response.ok && url.pathname.includes("/duckdb-extensions/")) {
+        await cache.put(request, response.clone());
+      }
+      return response;
     })(),
   );
 });

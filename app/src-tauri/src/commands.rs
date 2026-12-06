@@ -107,6 +107,27 @@ pub async fn preview_dataset(
     .await
 }
 
+/// The rows of a dataset matching a full-text search, best first.
+#[tauri::command]
+pub async fn search_dataset(
+    state: Shared<'_>,
+    dataset: String,
+    query: String,
+    limit: Option<u32>,
+) -> Result<QueryTable, ApiError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let engine = state.lock_engine()?;
+        service::search(
+            &engine,
+            &dataset,
+            &query,
+            limit.unwrap_or(service::MAX_PREVIEW_ROWS),
+        )
+    })
+    .await
+}
+
 /// Per-column statistics (DuckDB `SUMMARIZE`) for a dataset.
 #[tauri::command]
 pub async fn profile_dataset(state: Shared<'_>, dataset: String) -> Result<QueryTable, ApiError> {

@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { type Page, expect, test } from "@playwright/test";
+import { unzipSync } from "fflate";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const example = (name: string) => resolve(here, "../../examples", name);
@@ -30,6 +31,8 @@ const firstChart = (page: Page) => page.locator(".vega-embed svg").first();
 /** The Export menu's item for each format. */
 const EXPORT_LABELS: Record<string, string> = {
   html: "HTML page",
+  png: "PNG image",
+  pdf: "PDF document",
   xlsx: "Excel workbook",
   csv: "CSV per chart",
   pbit: "Power BI template (.pbit)",
@@ -235,6 +238,142 @@ test("text columns that are really numbers or dates are read as such", async ({ 
   await expect(page.getByRole("region", { name: "Measures" })).toContainText("price");
 });
 
+test("a Parquet file opens with its column types", async ({ page }) => {
+  // DuckDB-Wasm reads Parquet without fetching an extension.
+  await choose(page, "Open data files", [example("sample.parquet")]);
+  await expect(page.getByLabel("Add revenue to a shelf")).toBeVisible();
+  await page.getByRole("button", { name: "Show data" }).click();
+  await expect(page.locator(`#data-panel [draggable=true][title^="order_date ("]`)).toHaveAttribute(
+    "title",
+    "order_date (DATE)",
+  );
+});
+
+test("an Excel workbook opens with its column types", async ({ page }) => {
+  await choose(page, "Open data files", [example("sample.xlsx")]);
+  await expect(page.getByLabel("Add revenue to a shelf")).toBeVisible();
+  await page.getByRole("button", { name: "Show data" }).click();
+  await expect(page.locator(`#data-panel [draggable=true][title^="order_date ("]`)).toHaveAttribute(
+    "title",
+    "order_date (DATE)",
+  );
+});
+
+test("time zones convert, in UTC as on the desktop", async ({ page }, testInfo) => {
+  const report = {
+    version: 1,
+    name: "Time zones",
+    sources: [{ name: "sales_csv", type: "file", path: "sample.csv", format: "csv" }],
+    datasets: [
+      {
+        name: "zoned",
+        source: "sales_csv",
+        sql: "SELECT strftime(timezone('America/New_York', CAST(order_date AS TIMESTAMPTZ)), '%Y-%m-%d %H') AS new_york, order_id FROM sales_csv WHERE order_id = 1001",
+      },
+    ],
+    visuals: [
+      {
+        id: "zones",
+        title: "Zones",
+        dataset: "zoned",
+        chart: "table",
+        encodings: {},
+        dimensions: ["new_york"],
+        measures: [{ field: "order_id", agg: "count", alias: "orders" }],
+        filters: [],
+      },
+    ],
+  };
+  const file = testInfo.outputPath("zones.dvz");
+  writeFileSync(file, JSON.stringify(report));
+  await choose(page, "Open report", [file, example("sample.csv")]);
+  // Midnight UTC on 3 January is 7 pm on 2 January in New York.
+  await expect(page.getByRole("region", { name: "Chart" })).toContainText("2026-01-02 19");
+});
+
+test("a geo file draws its shapes on a map, and points draw from longitude and latitude", async ({ page }, testInfo) => {
+  writeFileSync(testInfo.outputPath("cities.csv"), "city,lon,lat\nLondon,-0.1,51.5\nParis,2.35,48.85\nBerlin,13.4,52.5\n");
+  const report = {
+    version: 1,
+    name: "Maps",
+    sources: [
+      { name: "regions_geo", type: "file", path: "regions.geojson", format: "geo" },
+      { name: "cities_csv", type: "file", path: "cities.csv", format: "csv" },
+    ],
+    datasets: [
+      { name: "regions", source: "regions_geo" },
+      { name: "cities", source: "cities_csv" },
+    ],
+    visuals: [
+      { id: "shapes", title: "Regions", dataset: "regions", chart: "map", encodings: { x: "geom", color: "region" }, dimensions: [], measures: [], filters: [] },
+      { id: "points", title: "Cities", dataset: "cities", chart: "map", encodings: { x: "lon", y: "lat" }, dimensions: [], measures: [], filters: [] },
+    ],
+  };
+  const file = testInfo.outputPath("maps.dvz");
+  writeFileSync(file, JSON.stringify(report));
+  await choose(page, "Open report", [file, example("regions.geojson"), testInfo.outputPath("cities.csv")]);
+  await expect(page.getByRole("img", { name: /^Map: 4 shapes/ })).toBeVisible({ timeout: 30_000 });
+  const shapes = page.getByRole("img", { name: /^Map: 4 shapes/ }).locator("[aria-roledescription=geoshape]");
+  await expect(shapes).toHaveCount(4);
+  await expect(shapes.first()).not.toHaveAttribute("d", /NaN/);
+  await page.getByRole("tab", { name: "Cities" }).click();
+  await expect(page.getByRole("img", { name: /^Map: 3 points/ }).locator("[aria-roledescription=circle]")).toHaveCount(3);
+});
+
+const TICKETS = [
+  "id,title,body",
+  "1,Printer jam,Paper stuck again",
+  "2,Late delivery,Courier was late and very late",
+  "3,Login,Password reset",
+  "4,Deliveries,Two late deliveries this week",
+].join("\n");
+
+test("a text filter keeps rows with the words, in their other forms", async ({ page }, testInfo) => {
+  writeFileSync(testInfo.outputPath("tickets.csv"), TICKETS + "\n");
+  const report = {
+    version: 1,
+    name: "Tickets",
+    sources: [{ name: "tickets_csv", type: "file", path: "tickets.csv", format: "csv" }],
+    datasets: [{ name: "tickets", source: "tickets_csv" }],
+    visuals: [
+      {
+        id: "late",
+        title: "Late deliveries",
+        dataset: "tickets",
+        chart: "table",
+        encodings: {},
+        dimensions: ["title"],
+        measures: [],
+        filters: [{ field: "body", op: "matches", values: ["late delivery"] }],
+      },
+    ],
+  };
+  const file = testInfo.outputPath("tickets.dvz");
+  writeFileSync(file, JSON.stringify(report));
+  await choose(page, "Open report", [file, testInfo.outputPath("tickets.csv")]);
+  const chart = page.getByRole("region", { name: "Chart" });
+  // "late deliveries" in row 4 matches; row 2 says "late" but not "delivery".
+  await expect(chart).toContainText("Deliveries");
+  await expect(chart).not.toContainText("Late delivery");
+  await expect(chart).not.toContainText("Printer jam");
+});
+
+test("the data search finds rows across text columns, best first", async ({ page }, testInfo) => {
+  const file = testInfo.outputPath("tickets.csv");
+  writeFileSync(file, TICKETS + "\n");
+  await choose(page, "Open data files", [file]);
+  await expect(page.getByLabel("Add title to a shelf")).toBeVisible();
+  await page.getByRole("button", { name: "Show data" }).click();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByLabel("Find rows with the words").fill("late delivery");
+  const results = page.getByRole("table", { name: "Search results" });
+  await expect(results).toContainText("Late delivery");
+  await expect(results).toContainText("Deliveries");
+  await expect(results).not.toContainText("Printer jam");
+  await page.getByLabel("Find rows with the words").fill("zebra");
+  await expect(page.getByText("No rows have these words.")).toBeVisible();
+});
+
 test("a report with a join opens and aggregates across it", async ({ page }) => {
   await choose(page, "Open report", [example("sample_joined.dvz"), example("sample.csv"), example("regions.csv")]);
   await expect(page).toHaveTitle(/Sample sales by manager - Davilize/);
@@ -313,6 +452,39 @@ test.describe("export", () => {
     expect(twb.bytes.toString("utf8")).toContain("<workbook");
   });
 
+  test("PNG images drawn by the desktop renderer", async ({ page }) => {
+    const png = await exportAs(page, "png");
+    expect(png.name).toMatch(/\.zip$/);
+    const files = Object.entries(unzipSync(new Uint8Array(png.bytes)));
+    expect(files.length).toBeGreaterThan(1);
+    for (const [name, bytes] of files) {
+      expect(name).toMatch(/\.png$/);
+      expect(Buffer.from(bytes.subarray(1, 4)).toString()).toBe("PNG");
+      // The Rust renderer draws at twice the SVG size, so the sizes match the CLI's PNGs.
+      const view = new DataView(bytes.buffer, bytes.byteOffset);
+      const size = [view.getUint32(16), view.getUint32(20)];
+      expect(size).toEqual(name === "customer_table.png" ? [640, 464] : [1600, 1000]);
+    }
+  });
+
+  test("PDF documents written by the desktop renderer", async ({ page }) => {
+    const pdf = await exportAs(page, "pdf");
+    expect(pdf.name).toMatch(/\.zip$/);
+    const files = Object.entries(unzipSync(new Uint8Array(pdf.bytes)));
+    expect(files.map(([name]) => name).sort()).toEqual([
+      "customer_table.pdf",
+      "product_region_mix.pdf",
+      "revenue_by_region.pdf",
+      "units_vs_revenue.pdf",
+    ]);
+    for (const [, bytes] of files) {
+      const text = Buffer.from(bytes).toString("latin1");
+      expect(text.startsWith("%PDF-")).toBe(true);
+      // Text is embedded with the bundled font, not drawn as shapes or left out.
+      expect(text).toContain("LiberationSans");
+    }
+  });
+
   test("Power BI file with its data", async ({ page }) => {
     const pbix = await exportAs(page, "pbix");
     expect(pbix.name).toMatch(/\.pbix$/);
@@ -327,6 +499,17 @@ test("a Power BI template imports into a report", async ({ page }) => {
   await expect(page.locator("#dataset-picker")).toContainText("regions");
   await choose(page, "Import Tableau / Power BI...", [example("sample_joined.pbit")]);
   await expect(page.getByText(/Imported to/)).toBeVisible();
+  await expect(firstChart(page)).toBeVisible();
+});
+
+test("a Power BI file imports with its data model", async ({ page }) => {
+  await choose(page, "Open data files", [example("sample.csv"), example("regions.csv")], false);
+  await expect(page.locator("#dataset-picker")).toContainText("regions");
+  await choose(page, "Import Tableau / Power BI...", [example("sample_joined.pbix")]);
+  await expect(page.getByText(/Imported to/)).toBeVisible();
+  // The compressed model is decoded in the page, so tables and joins come across.
+  await expect(page.getByText(/data model (could not|is compressed)/)).toHaveCount(0);
+  await expect(page.getByText(/placeholders/)).toHaveCount(0);
   await expect(firstChart(page)).toBeVisible();
 });
 

@@ -203,6 +203,13 @@ const CHART_PATHS: Record<ChartType, ReactNode> = {
       <path d="M4 12h6M14 13h6" stroke="currentColor" strokeWidth="1.5" />
     </>
   ),
+  map: (
+    <>
+      <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z" opacity=".35" />
+      <path d="M9 3v15M15 6v15" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="12" cy="10" r="2.5" />
+    </>
+  ),
   heatmap: (
     <>
       <rect x="3" y="3" width="8" height="8" rx="1" opacity=".35" />

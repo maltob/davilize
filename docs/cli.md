@@ -41,7 +41,7 @@ stdout carries results only (query output, JSON listings), so it can be piped. L
 ## Commands
 
 ### `inspect <FILE>`
-Schema and column profile of a CSV, Parquet, JSON or Arrow IPC file.
+Schema and column profile of a CSV, Parquet, JSON, Arrow IPC, Excel or geographic file.
 
 ### `run-sql <INPUT> <SQL>`
 Run SQL over a data file (a view named after the file stem) or over a `.dvz` report's sources and datasets.

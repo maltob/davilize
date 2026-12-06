@@ -5,7 +5,7 @@ use duckdb::arrow::array::{Array, Int64Array};
 use dv_core::{Aggregate, ChartType, Encodings, Measure, Report, Source, SourceKind, Visual};
 
 use crate::sql;
-use crate::{Engine, EngineError, OutputFormat, infer_format};
+use crate::{Engine, EngineError, OutputFormat, cell, infer_format};
 
 const SAMPLE_CSV: &str =
     "region,units,revenue\nNorth,3,30.0\nSouth,5,55.5\nNorth,2,20.0\nWest,7,70.0\n";
@@ -401,7 +401,17 @@ fn infers_formats_from_extension() {
         infer_format(Path::new("a.ndjson")).unwrap(),
         dv_core::FileFormat::Json
     );
-    assert!(infer_format(Path::new("a.xlsx")).is_err());
+    assert_eq!(
+        infer_format(Path::new("a.XLSX")).unwrap(),
+        dv_core::FileFormat::Xlsx
+    );
+    for geo in ["a.geojson", "a.gpkg", "a.shp", "a.kml", "a.fgb"] {
+        assert_eq!(
+            infer_format(Path::new(geo)).unwrap(),
+            dv_core::FileFormat::Geo
+        );
+    }
+    assert!(infer_format(Path::new("a.docx")).is_err());
 }
 
 #[test]
@@ -630,4 +640,143 @@ fn awkward_csv_columns_are_read_as_numbers_and_dates() {
         ),
         2
     );
+}
+
+/// An Excel workbook is read through the excel extension, with typed columns.
+#[test]
+fn an_xlsx_file_reads_with_types() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample.xlsx");
+    let engine = Engine::new().unwrap();
+    engine.register_file("sheet", &path).unwrap();
+    let types: Vec<(String, String)> = engine
+        .schema("sheet")
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.name, c.data_type))
+        .collect();
+    assert!(
+        types.contains(&("order_date".into(), "DATE".into())),
+        "{types:?}"
+    );
+    assert!(
+        types.contains(&("revenue".into(), "DOUBLE".into())),
+        "{types:?}"
+    );
+    let total = engine
+        .query("SELECT CAST(sum(revenue) AS VARCHAR) AS t FROM sheet")
+        .unwrap();
+    assert_eq!(cell(&total[0], "t", 0).unwrap(), "2679.5");
+}
+
+/// Sessions run in UTC with ICU loaded, so time zone conversion works and gives the same
+/// answer on every computer.
+#[test]
+fn time_zones_convert_and_sessions_run_in_utc() {
+    let engine = Engine::new().unwrap();
+    let rows = engine
+        .query(
+            "SELECT current_setting('TimeZone') AS tz,              CAST(timezone('America/New_York', TIMESTAMPTZ '2026-07-01 12:00:00+00') AS VARCHAR) AS ny",
+        )
+        .unwrap();
+    assert_eq!(cell(&rows[0], "tz", 0).unwrap(), "UTC");
+    assert_eq!(cell(&rows[0], "ny", 0).unwrap(), "2026-07-01 08:00:00");
+}
+
+/// A `matches` filter keeps rows holding every searched word, compared by stem.
+#[test]
+fn a_matches_filter_finds_words_by_stem() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.csv");
+    fs::write(
+        &path,
+        "id,note
+1,Late deliveries again
+2,Delivered on time
+3,The delivery was late
+4,
+",
+    )
+    .unwrap();
+    let engine = Engine::new().unwrap();
+    engine.register_file("notes", &path).unwrap();
+    let mut visual: Visual = serde_json::from_value(serde_json::json!({
+        "id": "v", "title": "v", "dataset": "notes", "chart": "table",
+        "dimensions": ["id"], "measures": [],
+        "filters": [{ "field": "note", "op": "matches", "values": ["late delivery"] }],
+        "sort": { "by": "id" }
+    }))
+    .unwrap();
+    let ids = |engine: &Engine, visual: &Visual| -> Vec<String> {
+        let batches = engine.run_visual(visual).unwrap();
+        (0..batches[0].num_rows())
+            .map(|r| cell(&batches[0], "id", r).unwrap())
+            .collect()
+    };
+    assert_eq!(ids(&engine, &visual), ["1", "3"]);
+    // Case does not matter; "deliver" and "delivery" are different stems (Porter).
+    visual.filters[0].values = vec![serde_json::json!("LATE")];
+    assert_eq!(ids(&engine, &visual), ["1", "3"]);
+}
+
+/// The search box ranks rows by BM25 across every text column.
+#[test]
+fn search_ranks_rows_across_text_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tickets.csv");
+    fs::write(
+        &path,
+        "id,title,body
+1,Printer jam,Paper stuck again
+2,Late delivery,Courier was late and very late
+3,Login,Password reset
+",
+    )
+    .unwrap();
+    let engine = Engine::new().unwrap();
+    engine.register_file("tickets", &path).unwrap();
+    let rows = engine.search("tickets", "late deliveries", 10).unwrap();
+    assert_eq!(rows.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
+    assert_eq!(cell(&rows[0], "id", 0).unwrap(), "2");
+    assert!(rows[0].schema().field_with_name("score").is_ok());
+    assert!(rows[0].schema().field_with_name("__row").is_err());
+    let none = engine.search("tickets", "zebra", 10).unwrap();
+    assert_eq!(none.iter().map(|b| b.num_rows()).sum::<usize>(), 0);
+}
+
+/// A geographic file opens with its geometry as GeoJSON text, and calculated fields can
+/// measure it with the spatial functions.
+#[test]
+fn a_geo_file_reads_with_geojson_geometry() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/regions.geojson");
+    let mut report: Report = serde_json::from_value(serde_json::json!({
+        "version": 1, "name": "geo",
+        "sources": [{ "name": "regions_geo", "type": "file", "path": path, "format": "geo" }],
+        "datasets": [{ "name": "regions", "source": "regions_geo", "calculated_fields": [
+            { "name": "area", "expression": "round(ST_Area(ST_GeomFromGeoJSON(geom)), 1)" }
+        ] }],
+        "visuals": []
+    }))
+    .unwrap();
+    report.visuals.clear();
+    let engine = Engine::new().unwrap();
+    engine.register_report(&report, Path::new("")).unwrap();
+    let types: Vec<(String, String)> = engine
+        .schema("regions")
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.name, c.data_type))
+        .collect();
+    assert!(
+        types.contains(&("geom".into(), "VARCHAR".into())),
+        "{types:?}"
+    );
+    let rows = engine
+        .query("SELECT geom, CAST(area AS VARCHAR) AS area FROM regions WHERE region = 'East'")
+        .unwrap();
+    assert!(
+        cell(&rows[0], "geom", 0)
+            .unwrap()
+            .starts_with("{\"type\":\"Polygon\"")
+    );
+    assert_eq!(cell(&rows[0], "area", 0).unwrap(), "150.0");
 }

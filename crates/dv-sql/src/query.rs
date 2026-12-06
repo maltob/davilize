@@ -283,7 +283,10 @@ fn check_function(node: &Value) -> Result<(), String> {
         return Err(format!("operator '{name}' is not allowed"));
     }
     let lower = name.to_ascii_lowercase();
-    if ALLOWED_FUNCTIONS.contains(&lower.as_str()) || QUERY_FUNCTIONS.contains(&lower.as_str()) {
+    if ALLOWED_FUNCTIONS.contains(&lower.as_str())
+        || QUERY_FUNCTIONS.contains(&lower.as_str())
+        || crate::geo::SPATIAL_FUNCTIONS.contains(&lower.as_str())
+    {
         Ok(())
     } else {
         Err(format!(

@@ -10,8 +10,10 @@
 //! expression of a measure (not its alias, to stay portable).
 
 pub mod calc;
+pub mod geo;
 pub mod infer;
 pub mod query;
+pub mod search;
 
 use std::collections::HashSet;
 
@@ -165,6 +167,33 @@ fn filter_predicate(filter: &Filter, target: &str) -> Result<String, SqlError> {
         },
         FilterOp::IsNull => expect_none(format!("{target} IS NULL")),
         FilterOp::IsNotNull => expect_none(format!("{target} IS NOT NULL")),
+        FilterOp::Matches => match values.as_slice() {
+            [words] if !words.is_null() => Ok(format!(
+                "list_has_all({}, {})",
+                word_stems(target),
+                word_stems(&literal(&Value::String(text_of(words)))?)
+            )),
+            _ => Err(SqlError::InvalidSpec(format!(
+                "'matches' filter on '{}' needs exactly one value: the words to find",
+                filter.field
+            ))),
+        },
+    }
+}
+
+/// The lowercase word stems of a text expression (English, DuckDB's `fts` extension), so
+/// "Late deliveries!" gives `[late, deliveri]`, the same as "late delivery".
+fn word_stems(expr: &str) -> String {
+    format!(
+        r"list_filter(list_transform(regexp_split_to_array(lower(CAST({expr} AS VARCHAR)), '[^\pL\pN]+'), lambda w: stem(w, 'english')), lambda w: w <> '')"
+    )
+}
+
+/// A filter value as plain text (a number searches for its digits).
+fn text_of(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
     }
 }
 
@@ -312,6 +341,12 @@ pub fn compile_visual_with(
                 where_terms.push(filter_predicate(filter, &quote_ident(&filter.field))?);
             }
             FilterScope::Aggregate => {
+                if filter.op == FilterOp::Matches {
+                    return Err(SqlError::InvalidSpec(format!(
+                        "'matches' searches the text of rows; the filter on '{}' must use scope 'row'",
+                        filter.field
+                    )));
+                }
                 if !grouped {
                     return Err(SqlError::InvalidSpec(format!(
                         "aggregate filter on '{}' needs at least one measure in the visual",

@@ -12,7 +12,8 @@ use dv_core::{ChartType, Stack};
 
 use crate::html::escape_html;
 use crate::table::Cell;
-use crate::{Channels, RenderError, Rendered, required};
+use crate::{Channels, Kind, RenderError, Rendered, required};
+use serde_json::Value;
 
 const WIDTH: f64 = 800.0;
 const HEIGHT: f64 = 500.0;
@@ -42,6 +43,7 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
         ChartType::Boxplot => return render_boxplot(rendered),
         ChartType::Treemap => return render_treemap(rendered),
         ChartType::Waterfall => return render_waterfall(rendered),
+        ChartType::Map => return render_map(rendered),
     };
     let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
     let x = required(&rendered.id, chart, "x", &channels.x)?;
@@ -913,6 +915,272 @@ fn render_treemap(rendered: &Rendered) -> Result<String, RenderError> {
                 y0 + 31.0,
                 fmt_num(values[tile.index])
             ));
+        }
+    }
+    out.push_str("</svg>\n");
+    Ok(out)
+}
+
+/// One row of a map: its outline (rings, lines or points, as longitude and latitude) and
+/// its colour.
+struct MapItem {
+    parts: Vec<Vec<(f64, f64)>>,
+    /// Polygon rings are filled; lines are stroked; single points are circles.
+    kind: MapKind,
+    fill: String,
+    radius: f64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum MapKind {
+    Area,
+    Line,
+    Point,
+}
+
+/// Collects the parts of a GeoJSON geometry.
+fn geojson_parts(geometry: &Value, out: &mut Vec<(MapKind, Vec<(f64, f64)>)>) {
+    let pair =
+        |v: &Value| -> Option<(f64, f64)> { Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?)) };
+    let line = |v: &Value| -> Vec<(f64, f64)> {
+        v.as_array()
+            .map(|a| a.iter().filter_map(pair).collect())
+            .unwrap_or_default()
+    };
+    let coords = geometry.get("coordinates");
+    match geometry.get("type").and_then(Value::as_str) {
+        Some("Point") => {
+            if let Some(p) = coords.and_then(pair) {
+                out.push((MapKind::Point, vec![p]));
+            }
+        }
+        Some("MultiPoint") => {
+            for p in line(coords.unwrap_or(&Value::Null)) {
+                out.push((MapKind::Point, vec![p]));
+            }
+        }
+        Some("LineString") => out.push((MapKind::Line, line(coords.unwrap_or(&Value::Null)))),
+        Some("MultiLineString") | Some("Polygon") => {
+            let kind = if geometry["type"] == "Polygon" {
+                MapKind::Area
+            } else {
+                MapKind::Line
+            };
+            for ring in coords.and_then(Value::as_array).into_iter().flatten() {
+                out.push((kind, line(ring)));
+            }
+        }
+        Some("MultiPolygon") => {
+            for polygon in coords.and_then(Value::as_array).into_iter().flatten() {
+                for ring in polygon.as_array().into_iter().flatten() {
+                    out.push((MapKind::Area, line(ring)));
+                }
+            }
+        }
+        Some("GeometryCollection") => {
+            for g in geometry
+                .get("geometries")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                geojson_parts(g, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Web Mercator's vertical coordinate for a latitude (clamped short of the poles).
+fn mercator_y(lat: f64) -> f64 {
+    let lat = lat.clamp(-85.0, 85.0).to_radians();
+    (std::f64::consts::FRAC_PI_4 + lat / 2.0).tan().ln()
+}
+
+/// A map: shapes from GeoJSON text on x, or points at longitude x and latitude y, in a
+/// Mercator projection fitted to the data, as the interactive chart draws it.
+fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
+    let channels = Channels::resolve(&rendered.id, &rendered.encodings, &rendered.table)?;
+    let x = required(&rendered.id, "map", "x", &channels.x)?;
+    let table = &rendered.table;
+    let xi = table.column_index(&x.name);
+    let ci = channels
+        .color
+        .as_ref()
+        .and_then(|f| table.column_index(&f.name));
+    let si = channels
+        .size
+        .as_ref()
+        .and_then(|f| table.column_index(&f.name));
+    let numeric_colour = channels
+        .color
+        .as_ref()
+        .is_some_and(|c| c.kind == Kind::Quantitative);
+    let (cmin, cmax) = domain(table.rows.iter().filter_map(|r| number(get(r, ci))), false);
+    let (smin, smax) = domain(table.rows.iter().filter_map(|r| number(get(r, si))), false);
+    let mut categories: Vec<String> = Vec::new();
+    let colour_of = |row: &[Cell], categories: &mut Vec<String>| -> String {
+        match ci {
+            None => PALETTE[0].to_string(),
+            Some(_) if numeric_colour => match number(get(row, ci)) {
+                Some(v) if cmax > cmin => viridis((v - cmin) / (cmax - cmin)),
+                Some(_) => viridis(0.5),
+                None => "#d0d5db".to_string(),
+            },
+            Some(_) => {
+                let name = label(get(row, ci));
+                let n = match categories.iter().position(|c| *c == name) {
+                    Some(n) => n,
+                    None => {
+                        categories.push(name);
+                        categories.len() - 1
+                    }
+                };
+                PALETTE[n % PALETTE.len()].to_string()
+            }
+        }
+    };
+    let mut items = Vec::new();
+    for row in &table.rows {
+        let fill = colour_of(row, &mut categories);
+        if x.kind == Kind::Nominal {
+            let Some(geometry) = get(row, xi)
+                .map(|c| label(Some(c)))
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            else {
+                continue;
+            };
+            let mut parts = Vec::new();
+            geojson_parts(&geometry, &mut parts);
+            for kind in [MapKind::Area, MapKind::Line, MapKind::Point] {
+                let of_kind: Vec<Vec<(f64, f64)>> = parts
+                    .iter()
+                    .filter(|(k, _)| *k == kind)
+                    .map(|(_, p)| p.clone())
+                    .collect();
+                if !of_kind.is_empty() {
+                    items.push(MapItem {
+                        parts: of_kind,
+                        kind,
+                        fill: fill.clone(),
+                        radius: 4.0,
+                    });
+                }
+            }
+        } else {
+            let y = required(&rendered.id, "map", "y", &channels.y)?;
+            let yi = table.column_index(&y.name);
+            let (Some(lon), Some(lat)) = (number(get(row, xi)), number(get(row, yi))) else {
+                continue;
+            };
+            let radius = match number(get(row, si)) {
+                Some(v) if smax > smin => 3.0 + 11.0 * ((v - smin) / (smax - smin)).sqrt(),
+                _ => 5.0,
+            };
+            items.push(MapItem {
+                parts: vec![vec![(lon, lat)]],
+                kind: MapKind::Point,
+                fill,
+                radius,
+            });
+        }
+    }
+
+    // Fit the projected bounds into the plot, keeping the map's proportions.
+    let projected = |(lon, lat): (f64, f64)| (lon.to_radians(), mercator_y(lat));
+    let all = items
+        .iter()
+        .flat_map(|i| i.parts.iter().flatten().copied().map(projected));
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for (px, py) in all {
+        x0 = x0.min(px);
+        x1 = x1.max(px);
+        y0 = y0.min(py);
+        y1 = y1.max(py);
+    }
+    let legend = ci.is_some();
+    let (left, top) = (24.0, TOP);
+    let (width, height) = (
+        WIDTH - left - if legend { RIGHT } else { 24.0 },
+        HEIGHT - TOP - 24.0,
+    );
+    let mut out = open_svg(&rendered.title);
+    if x0 <= x1 {
+        let span_x = (x1 - x0).max(1e-9);
+        let span_y = (y1 - y0).max(1e-9);
+        let scale = (width / span_x).min(height / span_y);
+        let (ox, oy) = (
+            left + (width - span_x * scale) / 2.0,
+            top + (height - span_y * scale) / 2.0,
+        );
+        let at = |p: (f64, f64)| {
+            let (px, py) = projected(p);
+            (ox + (px - x0) * scale, oy + (y1 - py) * scale)
+        };
+        for item in &items {
+            match item.kind {
+                MapKind::Point => {
+                    for &p in item.parts.iter().flatten() {
+                        let (cx, cy) = at(p);
+                        out.push_str(&format!(
+                            "<circle cx=\"{cx:.2}\" cy=\"{cy:.2}\" r=\"{:.2}\" fill=\"{}\" fill-opacity=\"0.8\" stroke=\"#ffffff\" stroke-width=\"0.5\"/>\n",
+                            item.radius, item.fill
+                        ));
+                    }
+                }
+                MapKind::Area | MapKind::Line => {
+                    let mut d = String::new();
+                    for part in &item.parts {
+                        for (n, &p) in part.iter().enumerate() {
+                            let (px, py) = at(p);
+                            d.push_str(&format!(
+                                "{}{px:.2},{py:.2} ",
+                                if n == 0 { "M" } else { "L" }
+                            ));
+                        }
+                        if item.kind == MapKind::Area {
+                            d.push_str("Z ");
+                        }
+                    }
+                    let (fill, stroke) = if item.kind == MapKind::Area {
+                        (item.fill.as_str(), "#ffffff")
+                    } else {
+                        ("none", item.fill.as_str())
+                    };
+                    out.push_str(&format!(
+                        "<path d=\"{}\" fill=\"{fill}\" fill-rule=\"evenodd\" stroke=\"{stroke}\" stroke-width=\"0.75\"/>\n",
+                        d.trim_end()
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(color) = &channels.color {
+        let lx = WIDTH - RIGHT + 16.0;
+        out.push_str(&format!(
+            "<text x=\"{lx}\" y=\"{}\" font-size=\"12\" font-weight=\"bold\" fill=\"#1f2933\">{}</text>\n",
+            TOP + 4.0,
+            escape_html(&color.name)
+        ));
+        if numeric_colour {
+            for (n, (t, text)) in [(1.0, fmt_num(cmax)), (0.0, fmt_num(cmin))]
+                .into_iter()
+                .enumerate()
+            {
+                let y = TOP + 22.0 + n as f64 * 22.0;
+                out.push_str(&format!(
+                    "<rect x=\"{lx}\" y=\"{y}\" width=\"14\" height=\"14\" fill=\"{}\"/>\n<text x=\"{}\" y=\"{}\" font-size=\"12\" fill=\"#52606d\">{}</text>\n",
+                    viridis(t), lx + 20.0, y + 11.0, text
+                ));
+            }
+        } else {
+            for (n, name) in categories.iter().take(MAX_LEGEND).enumerate() {
+                let y = TOP + 22.0 + n as f64 * 20.0;
+                out.push_str(&format!(
+                    "<rect x=\"{lx}\" y=\"{y}\" width=\"14\" height=\"14\" fill=\"{}\"/>\n<text x=\"{}\" y=\"{}\" font-size=\"12\" fill=\"#52606d\">{}</text>\n",
+                    PALETTE[n % PALETTE.len()], lx + 20.0, y + 11.0, escape_html(&truncate(name, 20))
+                ));
+            }
         }
     }
     out.push_str("</svg>\n");

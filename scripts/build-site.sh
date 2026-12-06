@@ -39,7 +39,10 @@ db.commit()
 db.close()
 PY
 
-# 3. The app.
+# 3. The DuckDB extensions the page loads from this site (checked against pinned hashes).
+bash scripts/fetch-duckdb-extensions.sh
+
+# 4. The app.
 (cd app && npm ci && npm run build:web)
 
 mkdir -p "$SITE"
@@ -47,7 +50,7 @@ find "$SITE" -mindepth 1 -delete
 cp -r app/dist/. "$SITE/"
 touch "$SITE/.nojekyll"
 
-# 4. HTML renderings of the examples that need no database. They come from the davilize CLI, whose
+# 5. HTML renderings of the examples that need no database. They come from the davilize CLI, whose
 # build (it compiles DuckDB) is the slowest part of a cold CI run, so they are only written when a
 # built CLI is given: DAVILIZE=target/release/davilize bash scripts/build-site.sh
 if [ -n "$DAVILIZE" ] && { [ -f "$DAVILIZE" ] || [ -f "$DAVILIZE.exe" ]; }; then

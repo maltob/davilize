@@ -336,6 +336,70 @@ pub fn prepare_visual(visual_json: &str, ipc: &[u8]) -> String {
     })
 }
 
+/// Statements that build the full-text search index of `dataset` over `text_columns_json`
+/// (a JSON array of column names), as `{"statements": [...]}`. See `dv_sql::search`.
+#[wasm_bindgen]
+pub fn search_index_sql(dataset: &str, text_columns_json: &str) -> String {
+    respond(|| {
+        let columns: Vec<String> = parse("text columns", text_columns_json)?;
+        Ok(json!({ "statements": dv_sql::search::index_sql(dataset, &columns) }))
+    })
+}
+
+/// The query that searches `dataset`'s index for `query`, best first, at most `limit` rows.
+#[wasm_bindgen]
+pub fn search_query_sql(dataset: &str, query: &str, limit: u32) -> String {
+    dv_sql::search::query_sql(dataset, query, limit)
+}
+
+/// The select list of the view over a file (`csv`, `geo`, ...): a geo file's geometry is
+/// held as GeoJSON text. See `dv_sql::geo`.
+#[wasm_bindgen]
+pub fn source_select_list(format: &str) -> String {
+    let format = serde_json::from_value(Value::String(format.to_string()));
+    dv_sql::geo::select_list(format.unwrap_or(dv_core::FileFormat::Csv)).to_string()
+}
+
+/// Whether a DuckDB column type holds text the search index can read.
+#[wasm_bindgen]
+pub fn search_is_text_type(data_type: &str) -> bool {
+    dv_sql::search::is_text_type(data_type)
+}
+
+/// Adds a font for PNG and PDF export. A browser has no system fonts for the renderer, so the page
+/// passes the font it ships (the regular face with `sans_serif` set, then the bold face).
+#[wasm_bindgen]
+pub fn render_add_font(data: Vec<u8>, sans_serif: bool) {
+    dv_render::raster::add_font(data, sans_serif);
+}
+
+/// Draws a visual with the same renderer as the desktop app and the CLI: `png` or `pdf`.
+fn graphic(visual_json: &str, ipc: &[u8], kind: &str) -> Result<Vec<u8>, String> {
+    let visual: Visual = parse("visual", visual_json)?;
+    let batches = read_batches(ipc)?;
+    let rendered = dv_render::prepare(&visual, &batches).map_err(|e| e.to_string())?;
+    let svg = dv_render::svg::render(&rendered).map_err(|e| e.to_string())?;
+    match kind {
+        "png" => dv_render::raster::png(&svg),
+        "pdf" => dv_render::raster::pdf(&svg),
+        other => return Err(format!("unknown image format '{other}'")),
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Draws a visual as a PNG or a PDF (`kind`), from its query result (an Arrow IPC stream).
+/// Returns the file bytes, or an empty array on error (call [`graphic_error`] for the reason).
+#[wasm_bindgen]
+pub fn export_graphic(visual_json: &str, ipc: &[u8], kind: &str) -> Vec<u8> {
+    graphic(visual_json, ipc, kind).unwrap_or_default()
+}
+
+/// Why [`export_graphic`] returned nothing, or `""` when it works.
+#[wasm_bindgen]
+pub fn graphic_error(visual_json: &str, ipc: &[u8], kind: &str) -> String {
+    graphic(visual_json, ipc, kind).err().unwrap_or_default()
+}
+
 // ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
