@@ -2,11 +2,14 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
-## Unreleased
+## 0.5.0 (2026-12-07)
 
 ### Added
 - IP addresses: `INET` casts (IPv4 and IPv6, CIDR networks), `host`, `family`, `network`, `broadcast`, `netmask` and the `<<=` / `>>=` containment operators in calculated fields and dataset SQL.
 - IP lookup joins: match an address to a CIDR network (`ip_in_network`) or to a first-and-last address range (`ip_in_range`), for VPN lists, ASNs or GeoIP databases. The join editor offers "IP in network" and "IP in range". DuckDB's `inet` extension loads only when a report needs it.
+- MySQL and MariaDB database sources (desktop app and CLI).
+- Web sources: a URL returning JSON or CSV, with the rows found by path, paging by next link, page number or offset, and sign-in by user name and password, bearer token, API key or Microsoft account. Microsoft Graph works with one click in **Add > Web data**. The web version reads sites that allow requests from web pages.
+- The desktop app asks for a missing connection secret or Microsoft sign-in and keeps it in the system keychain; the CLI keeps reading `DAVILIZE_CONN_<NAME>`, with a client secret for Microsoft sign-ins.
 - Tableau and Power BI export save datasets those tools cannot rebuild (custom SQL, IP lookups) as CSV files beside the export, and point the exported file at them, with a warning.
 
 ## 0.4.2 (2026-12-06)

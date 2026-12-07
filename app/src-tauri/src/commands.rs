@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dv_core::{Dataset, Filter, Parameter, Report, Visual};
+use dv_core::{Dataset, Filter, Parameter, Report, Source, Visual};
 use tauri::State;
 
 use crate::error::ApiError;
@@ -239,4 +239,62 @@ pub async fn register_calculated_fields(
 #[tauri::command]
 pub fn cancel_query(state: Shared<'_>) -> Result<(), ApiError> {
     state.cancel()
+}
+
+/// Reads a web source and adds it, with a dataset over it, to the open report.
+#[tauri::command]
+pub async fn add_web_source(
+    state: Shared<'_>,
+    existing_names: Vec<String>,
+    source: Source,
+) -> Result<AddedDataset, ApiError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let engine = state.lock_engine()?;
+        service::add_web_source(&engine, &existing_names, source)
+    })
+    .await
+}
+
+/// Keeps a connection's secret (a password, token, key or connection string) in the keychain.
+#[tauri::command]
+pub async fn save_credential(connection: String, secret: String) -> Result<(), ApiError> {
+    blocking(move || crate::credentials::save_secret(&connection, &secret)).await
+}
+
+/// Forgets a connection's secret and Microsoft sign-in.
+#[tauri::command]
+pub async fn forget_credential(connection: String) -> Result<(), ApiError> {
+    blocking(move || crate::credentials::forget(&connection)).await
+}
+
+/// Starts a Microsoft sign-in: returns the code to enter at Microsoft's sign-in page.
+#[tauri::command]
+pub async fn start_microsoft_sign_in(
+    connection: String,
+    client_id: String,
+    tenant: String,
+    scope: Option<String>,
+) -> Result<crate::credentials::SignInCode, ApiError> {
+    blocking(move || {
+        crate::credentials::start_sign_in(dv_engine::web::TokenRequest {
+            connection,
+            client_id,
+            tenant,
+            scope: scope.unwrap_or_else(|| dv_core::web::GRAPH_SCOPE.to_string()),
+        })
+    })
+    .await
+}
+
+/// Waits for the person to finish signing in.
+#[tauri::command]
+pub async fn finish_microsoft_sign_in(connection: String) -> Result<(), ApiError> {
+    blocking(move || crate::credentials::finish_sign_in(&connection)).await
+}
+
+/// Stops waiting for a sign-in.
+#[tauri::command]
+pub fn cancel_microsoft_sign_in(connection: String) {
+    crate::credentials::cancel_sign_in(&connection);
 }

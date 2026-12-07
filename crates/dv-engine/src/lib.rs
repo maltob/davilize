@@ -14,6 +14,9 @@ mod join_tests;
 #[cfg(test)]
 mod query_tests;
 pub mod sql;
+pub mod web;
+#[cfg(test)]
+mod web_tests;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -29,7 +32,7 @@ use dv_core::{
     Visual,
 };
 
-pub use database::{connection_env_var, resolve_connection};
+pub use database::{connection_env_var, resolve_connection, set_secret_store};
 pub use error::EngineError;
 pub use sql::{compile_visual, compile_visual_with};
 
@@ -156,7 +159,74 @@ impl Engine {
                 let target = resolve_connection(connection)?;
                 self.register_database(&source.name, *kind, &target)
             }
+            SourceKind::Web {
+                url,
+                format,
+                rows,
+                auth,
+                connection,
+                paging,
+                max_pages,
+            } => {
+                let fetched = web::fetch(&web::WebSource {
+                    name: &source.name,
+                    url,
+                    format: *format,
+                    rows: rows.as_deref(),
+                    auth,
+                    connection: connection.as_deref().unwrap_or(&source.name),
+                    paging: paging.as_ref(),
+                    max_pages: max_pages.unwrap_or(dv_core::web::DEFAULT_MAX_PAGES),
+                })?;
+                self.register_fetched(&source.name, fetched)
+            }
         }
+    }
+
+    /// Loads a web source's rows into a table and exposes it as the view `name`. The rows go
+    /// through a temporary file, removed straight after, so DuckDB infers their types as it
+    /// does for files.
+    pub fn register_fetched(&self, name: &str, fetched: web::Fetched) -> Result<(), EngineError> {
+        let (text, reader) = match fetched {
+            web::Fetched::Json(rows) => {
+                if rows.is_empty() {
+                    return Err(EngineError::Web {
+                        source_name: name.to_string(),
+                        reason: "the response has no rows".into(),
+                    });
+                }
+                let mut text = String::new();
+                for row in &rows {
+                    let row = if row.is_object() {
+                        row.clone()
+                    } else {
+                        serde_json::json!({ "value": row })
+                    };
+                    text.push_str(&row.to_string());
+                    text.push('\n');
+                }
+                (text, "read_json_auto({}, format = 'newline_delimited')")
+            }
+            web::Fetched::Csv(text) => (text, "read_csv_auto({}, header = true)"),
+        };
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("davilize-web-{}-{n}.tmp", std::process::id()));
+        std::fs::write(&path, text).map_err(|e| EngineError::Io {
+            path: path.clone(),
+            source: e,
+        })?;
+        let table = sql::quote_ident(&format!("dv_web_{name}"));
+        let read = reader.replace("{}", &sql::quote_literal(&path.to_string_lossy()));
+        let result = self.conn.execute_batch(&format!(
+            "CREATE OR REPLACE TABLE {table} AS SELECT * FROM {read}; \
+             CREATE OR REPLACE VIEW {} AS SELECT * FROM {table}",
+            sql::quote_ident(name)
+        ));
+        let _ = std::fs::remove_file(&path);
+        result?;
+        Ok(())
     }
 
     /// Reads text columns of a CSV source as numbers or dates when their first rows say so
@@ -240,6 +310,7 @@ impl Engine {
         let (extension, attach_type) = match kind {
             DbKind::Sqlite => ("sqlite", "sqlite"),
             DbKind::Postgres => ("postgres", "postgres"),
+            DbKind::Mysql => ("mysql", "mysql"),
         };
         self.load_extension(extension)?;
 

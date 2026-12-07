@@ -8,7 +8,7 @@ A report saved by any earlier release opens in every later one, and saving it ag
 
 `crates/dv-core/tests/compat/` holds reports exactly as each release wrote them (`v0.1/`, `v0.3/`, ...), and the `compat` test opens and re-saves every one. Never edit those files; when a release adds report features, add a folder for it with a report that uses them.
 
-Reports never contain secrets. A database source holds only a connection reference name, which the CLI resolves from the environment variable `DAVILIZE_CONN_<NAME>`.
+Reports never contain secrets. A database or signed-in web source holds only a connection reference name. The CLI resolves it from the environment variable `DAVILIZE_CONN_<NAME>` (upper-cased, `-` as `_`); the desktop app reads that variable too, and otherwise asks once and keeps the secret in the system keychain (Windows Credential Manager, macOS Keychain, the Linux kernel keyring).
 
 ```json
 {
@@ -29,10 +29,34 @@ Names (sources, datasets, visual ids, parameters, calculated fields) use only le
 ```json
 { "name": "sales_csv", "type": "file", "path": "sample.csv", "format": "csv" }
 { "name": "warehouse", "type": "database", "kind": "postgres", "connection": "warehouse-prod" }
+{ "name": "shop", "type": "database", "kind": "mysql", "connection": "shop-db" }
+{ "name": "users", "type": "web", "url": "https://graph.microsoft.com/v1.0/users", "rows": "value",
+  "auth": { "type": "microsoft", "client_id": "00000000-0000-0000-0000-000000000000" },
+  "paging": { "type": "next_link", "path": "@odata.nextLink" } }
 ```
 
 - File formats: `csv`, `parquet`, `arrow`, `json`, `xlsx` (the first sheet, with a header row) and `geo` (GeoJSON, GeoPackage, shapefile, KML or FlatGeobuf, read with DuckDB's spatial extension; the geometry becomes a GeoJSON text column named `geom`). Relative paths resolve against the report's directory. A shapefile's `.shx`, `.dbf` and `.prj` files must sit beside it.
-- Database kinds: `sqlite`, `postgres` (attached read-only).
+- Database kinds: `sqlite`, `postgres` and `mysql` (also MariaDB; `mariadb` is accepted as a name for it), attached read-only. Their connection is a SQLite file path, a Postgres connection string, or a MySQL one such as `host=db.example.com user=reader password=... database=shop port=3306`. Not in the web version, except SQLite.
+
+### Web sources
+
+A `web` source reads a URL that returns JSON or CSV when the report opens (and on every refresh). The rows are held in memory while the report is open.
+
+- `url`: `https://` or `http://`. A user or password in the URL is refused: use `auth`.
+- `format`: `json` (the default) or `csv`.
+- `rows` (JSON): the dot-separated path to the array of rows, such as `data` or `result.items`. Without it, an array response is the rows; otherwise the first array named `value`, `data`, `items`, `results`, `records` or `rows`; otherwise the response is one row. Nested objects become struct columns.
+- `auth`: how to sign in. The secret comes from the connection reference `connection` (the source's name when omitted):
+  - `{ "type": "anonymous" }` (the default).
+  - `{ "type": "basic" }`: the secret is `user:password`.
+  - `{ "type": "bearer" }`: the secret is a token, sent as `Authorization: Bearer`.
+  - `{ "type": "api_key", "header": "X-API-Key" }` or `{ "type": "api_key", "query": "api_key" }`: the secret is a key, sent in that header or URL parameter.
+  - `{ "type": "microsoft", "client_id": "...", "tenant": "contoso.onmicrosoft.com", "scope": "..." }`: a Microsoft (Entra ID) account, for Microsoft Graph and other Microsoft APIs. `client_id` is your app registration (Entra admin center, with "Allow public client flows" on for the desktop sign-in). `tenant` defaults to `organizations` and `scope` to Microsoft Graph's `https://graph.microsoft.com/.default`. The desktop app signs you in with a code entered at Microsoft's page and keeps the sign-in in the keychain. The CLI and schedules sign in as the app instead: the secret is the app registration's client secret, and `tenant` must name your tenant.
+- `paging`: how to read more pages, up to `max_pages` (default 100):
+  - `{ "type": "next_link", "path": "@odata.nextLink" }`: each JSON page holds the next page's URL at that path (absolute or relative). Microsoft Graph uses `@odata.nextLink`.
+  - `{ "type": "page", "param": "page", "start": 1 }`: a page number in a URL parameter, stopping at a page with no rows.
+  - `{ "type": "offset", "param": "offset", "size": 100, "size_param": "limit" }`: a row offset, stopping at a page shorter than `size`.
+
+In the app, choose **Add > Web data**. "Use Microsoft Graph" fills in the URL, rows and paging for Graph's users. The web version reads web sources too, but only from sites that allow requests from web pages (CORS); it keeps a secret only while the page is open, and a Microsoft sign-in needs the desktop app.
 
 ## Datasets
 

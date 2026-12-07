@@ -214,7 +214,9 @@ fn database_source_reads_connection_from_environment() {
         EngineError::MissingConnection {
             connection,
             env_var,
+            secret,
         } => {
+            assert_eq!(secret, "database");
             assert_eq!(connection, "dv-engine-test-unset");
             assert_eq!(env_var, "DAVILIZE_CONN_DV_ENGINE_TEST_UNSET");
         }

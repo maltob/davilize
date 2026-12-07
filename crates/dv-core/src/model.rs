@@ -93,6 +93,20 @@ impl Report {
         let mut relation_names = HashSet::new();
         for source in &self.sources {
             check_name("source", &source.name)?;
+            if let SourceKind::Web {
+                url,
+                format,
+                paging,
+                connection,
+                ..
+            } = &source.kind
+            {
+                crate::web::check_source(&source.name, url, *format, paging.as_ref())
+                    .map_err(invalid)?;
+                if let Some(c) = connection {
+                    check_name("connection", c)?;
+                }
+            }
             if !relation_names.insert(source.name.as_str()) {
                 return Err(invalid(format!("duplicate name '{}'", source.name)));
             }
@@ -328,6 +342,46 @@ pub enum SourceKind {
     File { path: PathBuf, format: FileFormat },
     /// A database reached through a connection reference name (resolved outside the report).
     Database { kind: DbKind, connection: String },
+    /// A URL that returns JSON or CSV, read when the report opens. Secrets come from the
+    /// connection reference `connection` (the source's name when omitted).
+    Web {
+        url: String,
+        #[serde(default, skip_serializing_if = "is_default")]
+        format: crate::web::WebFormat,
+        /// For JSON: the dot-separated path to the array of rows (see [`crate::web::page_rows`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<String>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        auth: crate::web::WebAuth,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connection: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paging: Option<crate::web::Paging>,
+        /// The most pages read (default [`crate::web::DEFAULT_MAX_PAGES`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_pages: Option<u32>,
+    },
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+impl Source {
+    /// The connection reference that holds a source's secret: a database's `connection`, or
+    /// a signed-in web source's `connection` (its own name by default). `None` when it needs
+    /// no secret.
+    pub fn secret_reference(&self) -> Option<&str> {
+        match &self.kind {
+            SourceKind::File { .. } => None,
+            SourceKind::Database { connection, .. } => Some(connection),
+            SourceKind::Web {
+                auth, connection, ..
+            } => auth
+                .needs_secret()
+                .then(|| connection.as_deref().unwrap_or(&self.name)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,6 +404,9 @@ pub enum FileFormat {
 pub enum DbKind {
     Sqlite,
     Postgres,
+    /// MySQL or MariaDB.
+    #[serde(alias = "mariadb")]
+    Mysql,
 }
 
 /// A named relation. Without `sql` or `joins` it exposes the whole source; with `sql`

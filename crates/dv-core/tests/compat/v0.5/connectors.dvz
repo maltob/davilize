@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "name": "Connectors and IP lookups",
+  "sources": [
+    {
+      "name": "shop",
+      "type": "database",
+      "kind": "mysql",
+      "connection": "shop-db"
+    },
+    {
+      "name": "users",
+      "type": "web",
+      "url": "https://graph.microsoft.com/v1.0/users",
+      "rows": "value",
+      "auth": { "type": "microsoft", "client_id": "00000000-0000-0000-0000-000000000000", "tenant": "contoso.onmicrosoft.com" },
+      "paging": { "type": "next_link", "path": "@odata.nextLink" }
+    },
+    {
+      "name": "logs",
+      "type": "web",
+      "url": "https://api.example.com/logs.csv",
+      "format": "csv",
+      "auth": { "type": "api_key", "query": "key" },
+      "connection": "logs-api",
+      "paging": { "type": "offset", "param": "offset", "size": 500, "size_param": "limit" },
+      "max_pages": 20
+    },
+    {
+      "name": "networks",
+      "type": "web",
+      "url": "https://example.com/networks.json",
+      "paging": { "type": "page", "param": "page", "start": 1 }
+    }
+  ],
+  "datasets": [
+    {
+      "name": "traffic",
+      "source": "logs",
+      "joins": [
+        {
+          "with": "networks",
+          "kind": "left",
+          "on": [ { "left": "ip", "right": "cidr", "match": "ip_in_network" } ]
+        }
+      ],
+      "calculated_fields": [
+        { "name": "version", "expression": "family(TRY_CAST(ip AS INET))" }
+      ]
+    }
+  ],
+  "visuals": [
+    {
+      "id": "by_network",
+      "title": "Requests by network",
+      "dataset": "traffic",
+      "chart": "bar",
+      "encodings": { "x": "label", "y": "requests" },
+      "dimensions": ["label"],
+      "measures": [
+        { "field": "ip", "agg": "count", "alias": "requests" }
+      ]
+    }
+  ],
+  "parameters": []
+}

@@ -48,6 +48,10 @@ interface DvWasm {
   interop_import(path: string, outDir: string): string;
   interop_export(reportJson: string, format: string, out: string): string;
   interop_snapshots(reportJson: string, format: string, out: string): string;
+  web_check_source(name: string, url: string, format: string, pagingJson: string): string;
+  web_first_url(url: string, pagingJson: string): string;
+  web_json_page(first: string, pagingJson: string, body: string, rows: string, index: number): string;
+  web_next_url(first: string, pagingJson: string, count: number, index: number): string;
   sqlite_open(name: string, bytes: Uint8Array): string;
   sqlite_table_ipc(name: string, table: string): Uint8Array;
   sqlite_close(name: string): void;

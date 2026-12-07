@@ -145,7 +145,8 @@ export function HelpDialog({ open, onClose }: HelpDialogProps) {
               A browser cannot connect to a database server or run in the background, so these are not in the web version:
             </p>
             <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
-              <li>PostgreSQL sources.</li>
+              <li>PostgreSQL, MySQL and MariaDB sources.</li>
+              <li>Web data that signs in with a Microsoft account, or from sites that do not allow requests from web pages.</li>
               <li>Publishing a report to a folder or site, and refreshing it on a schedule.</li>
             </ul>
             <p className="text-sm text-muted">

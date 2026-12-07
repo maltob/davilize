@@ -1,6 +1,6 @@
 // The web page's version of `api` in ../api.ts: same functions, backed by the browser engine.
 
-import type { Dataset, Filter, ImportedReport, Parameter, Report, Visual } from "../types";
+import type { Dataset, Filter, ImportedReport, Parameter, Report, SignInCode, Source, Visual } from "../types";
 import { engine, guard } from "./engine";
 import { clearDraft, readDraft, writeDraft } from "./draft";
 import { download, filesReady, putFile } from "./files";
@@ -36,6 +36,13 @@ export const webApi = {
   registerDataset: (dataset: Dataset) => guard(() => engine.registerDataset(dataset)),
   cancelQuery: () => guard(() => engine.cancel()),
   createSampleReport: () => guard(() => engine.createSample()),
+  addWebSource: (existingNames: string[], source: Source) => guard(() => engine.addWebSource(existingNames, source)),
+  saveCredential: async (connection: string, secret: string) => engine.saveCredential(connection, secret),
+  forgetCredential: async (connection: string) => engine.forgetCredential(connection),
+  startMicrosoftSignIn: (): Promise<SignInCode> =>
+    Promise.reject({ kind: "source", message: "Signing in with a Microsoft account needs the desktop app." }),
+  finishMicrosoftSignIn: async () => undefined,
+  cancelMicrosoftSignIn: async () => undefined,
 };
 
 /**

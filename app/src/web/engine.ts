@@ -17,6 +17,7 @@ import type {
   Report,
   Source,
   Visual,
+  WebSource,
 } from "../types";
 import { duck, loadExtension, preloadExtension } from "./duck";
 import { family, isIdentifier, outputStem, relationBase, uniqueRelation } from "./names";
@@ -172,6 +173,7 @@ class WebEngine {
   // ---- sources and datasets ----
 
   async registerSource(source: Source): Promise<void> {
+    if (source.type === "web") return this.registerWeb(source);
     if (source.type !== "file") return this.registerDatabase(source);
     const entry = await fileEntry(source.path);
     if (!entry) {
@@ -253,6 +255,129 @@ class WebEngine {
         `CREATE OR REPLACE VIEW ${view} AS SELECT * REPLACE (${kept.map((c) => c.part).join(", ")}) FROM read_csv_auto(${literal(file)})`,
       );
     }
+  }
+
+  /** Secrets entered in this page for web sources, by connection reference. Never stored. */
+  private webSecrets = new Map<string, string>();
+
+  /** Keeps a web source's secret for as long as the page is open. */
+  saveCredential(connection: string, secret: string): void {
+    this.webSecrets.set(connection, secret);
+  }
+
+  forgetCredential(connection: string): void {
+    this.webSecrets.delete(connection);
+  }
+
+  /**
+   * A web source, fetched by the page. It works for APIs that allow requests from other sites
+   * (CORS); a Microsoft sign-in needs the desktop app. Rows go through a file, as on the desktop,
+   * so DuckDB infers their types the same way.
+   */
+  private async registerWeb(source: WebSource): Promise<void> {
+    const w = await wasm();
+    const format = source.format ?? "json";
+    const pagingJson = JSON.stringify(source.paging ?? null);
+    unwrap(w.web_check_source(source.name, source.url, format, pagingJson));
+    const auth = source.auth ?? { type: "anonymous" };
+    if (auth.type === "microsoft") {
+      throw apiError(
+        "source",
+        `The web source '${source.name}' signs in with a Microsoft account, which needs the desktop app or the command line. Get them from ${DESKTOP_URL}; the report opens there unchanged.`,
+      );
+    }
+    const connection = source.connection ?? source.name;
+    const headers: Record<string, string> = {};
+    let keyParam: [string, string] | null = null;
+    if (auth.type !== "anonymous") {
+      const secret = this.webSecrets.get(connection);
+      if (!secret) {
+        throw { kind: "credentials", connection, secret: auth.type, message: `The web source '${source.name}' needs a secret.` };
+      }
+      if (auth.type === "basic") headers.Authorization = `Basic ${btoa(secret)}`;
+      if (auth.type === "bearer") headers.Authorization = `Bearer ${secret}`;
+      if (auth.type === "api_key") {
+        if (auth.query) keyParam = [auth.query, secret];
+        else headers[auth.header || "X-API-Key"] = secret;
+      }
+    }
+    const signed = (url: string) => {
+      if (!keyParam) return url;
+      const u = new URL(url);
+      u.searchParams.set(keyParam[0], keyParam[1]);
+      return u.toString();
+    };
+    let url = unwrap<{ url: string }>(w.web_first_url(source.url, pagingJson)).url;
+    const rows: unknown[] = [];
+    let csv = "";
+    const maxPages = Math.max(1, source.max_pages ?? 100);
+    for (let index = 0; index < maxPages; index++) {
+      let response: Response;
+      try {
+        response = await fetch(signed(url), {
+          headers: { Accept: format === "csv" ? "text/csv, */*;q=0.5" : "application/json", ...headers },
+        });
+      } catch {
+        throw apiError(
+          "source",
+          `Cannot read the web source '${source.name}'. The site may not allow requests from a web page (CORS), or it cannot be reached; the desktop app reads any site.`,
+        );
+      }
+      if (!response.ok) {
+        const hint = response.status === 401 || response.status === 403 ? " (check the sign-in for this source)" : "";
+        throw apiError("source", `Cannot read the web source '${source.name}': HTTP ${response.status}${hint}`);
+      }
+      const body = await response.text();
+      let next: string | null;
+      if (format === "json") {
+        const page = unwrap<{ rows: unknown[]; next: string | null }>(
+          w.web_json_page(source.url, pagingJson, body, source.rows ?? "", index),
+        );
+        rows.push(...page.rows);
+        next = page.next;
+      } else {
+        const lines = body.split(/\r?\n/);
+        const header = lines.shift() ?? "";
+        if (!csv) csv = `${header}\n`;
+        const data = lines.filter((l) => l.trim() !== "");
+        if (data.length) csv += `${data.join("\n")}\n`;
+        next = unwrap<{ next: string | null }>(w.web_next_url(source.url, pagingJson, data.length, index)).next;
+      }
+      if (!next || next === url) break;
+      url = next;
+    }
+    const { db } = await duck();
+    const file = `dv_web_${source.name}.${format === "csv" ? "csv" : "jsonl"}`;
+    let text = csv;
+    if (format === "json") {
+      if (rows.length === 0) throw apiError("source", `Cannot read the web source '${source.name}': the response has no rows`);
+      text = rows
+        .map((r) => JSON.stringify(r !== null && typeof r === "object" && !Array.isArray(r) ? r : { value: r }))
+        .join("\n");
+    }
+    await db.registerFileBuffer(file, new TextEncoder().encode(text));
+    const read =
+      format === "csv"
+        ? `read_csv_auto(${literal(file)}, header = true)`
+        : `read_json_auto(${literal(file)}, format = 'newline_delimited')`;
+    const table = quote(`dv_web_${source.name}`);
+    await this.run(`CREATE OR REPLACE TABLE ${table} AS SELECT * FROM ${read}`);
+    await this.run(`CREATE OR REPLACE VIEW ${quote(source.name)} AS SELECT * FROM ${table}`);
+    await db.dropFile(file);
+  }
+
+  /** Reads a web source and adds it, with a dataset over it. */
+  async addWebSource(existingNames: string[], wanted: Source): Promise<AddedDataset> {
+    const taken = new Set(existingNames);
+    const name = uniqueRelation(relationBase(wanted.name), taken);
+    const source: Source = { ...wanted, name: `${name}_source` };
+    if (source.type === "web" && (source.auth?.type ?? "anonymous") !== "anonymous" && !source.connection) {
+      source.connection = relationBase(wanted.name);
+    }
+    await this.registerSource(source);
+    const dataset: Dataset = { name, source: source.name, sql: null, joins: [], calculated_fields: [] };
+    const columns = await this.registerDataset(dataset);
+    return { source, dataset, columns };
   }
 
   /**

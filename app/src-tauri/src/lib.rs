@@ -2,6 +2,7 @@
 //! `dv-render` (charts and exports). The same crates back the `davilize` CLI.
 
 pub mod commands;
+pub mod credentials;
 pub mod error;
 pub mod service;
 pub mod state;
@@ -17,6 +18,10 @@ pub fn run() {
             std::process::exit(1);
         }
     };
+    // Connection secrets and Microsoft sign-ins come from the keychain when the environment
+    // does not set them.
+    dv_engine::set_secret_store(credentials::secret);
+    dv_engine::web::set_token_provider(credentials::token);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
@@ -35,6 +40,12 @@ pub fn run() {
             commands::validate_calculated_field,
             commands::register_calculated_fields,
             commands::cancel_query,
+            commands::add_web_source,
+            commands::save_credential,
+            commands::forget_credential,
+            commands::start_microsoft_sign_in,
+            commands::finish_microsoft_sign_in,
+            commands::cancel_microsoft_sign_in,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Davilize app");

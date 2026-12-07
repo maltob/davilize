@@ -10,6 +10,7 @@ mod error;
 mod model;
 mod params;
 mod schedule;
+pub mod web;
 
 pub use dashboard::{apply_dashboard_filters, check_filter_shape};
 pub use error::CoreError;

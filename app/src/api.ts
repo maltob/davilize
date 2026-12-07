@@ -10,6 +10,8 @@ import type {
   Filter,
   ImportedReport,
   OpenedReport,
+  SignInCode,
+  Source,
   Parameter,
   QueryTable,
   RenderedVisual,
@@ -66,6 +68,16 @@ const tauriApi = {
   /** The same command, for any dataset (joined ones included). Returns its refreshed columns, or rejects with the reason. */
   registerDataset: (dataset: Dataset) => invoke<ColumnView[]>("register_calculated_fields", { dataset }),
   cancelQuery: () => invoke<void>("cancel_query"),
+  /** Reads a web source and adds it, with a dataset over it, to the open report. */
+  addWebSource: (existingNames: string[], source: Source) =>
+    invoke<AddedDataset>("add_web_source", { existingNames, source }),
+  /** Keeps a connection's secret in the keychain (desktop only). */
+  saveCredential: (connection: string, secret: string) => invoke<void>("save_credential", { connection, secret }),
+  forgetCredential: (connection: string) => invoke<void>("forget_credential", { connection }),
+  startMicrosoftSignIn: (connection: string, clientId: string, tenant: string, scope: string | null) =>
+    invoke<SignInCode>("start_microsoft_sign_in", { connection, clientId, tenant, scope }),
+  finishMicrosoftSignIn: (connection: string) => invoke<void>("finish_microsoft_sign_in", { connection }),
+  cancelMicrosoftSignIn: (connection: string) => invoke<void>("cancel_microsoft_sign_in", { connection }),
   /** Writes the bundled sample data and report to the temp folder; resolves to the report's absolute `.dvz` path. */
   createSampleReport: () => invoke<string>("create_sample_report"),
 };

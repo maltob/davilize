@@ -782,6 +782,69 @@ pub fn interop_export_pbix(
 }
 
 // ---------------------------------------------------------------------------
+// Web sources: the page fetches, these say where the rows are and what comes next.
+// ---------------------------------------------------------------------------
+
+fn paging_of(paging_json: &str) -> Result<Option<dv_core::web::Paging>, String> {
+    if paging_json.trim().is_empty() || paging_json.trim() == "null" {
+        Ok(None)
+    } else {
+        parse("paging", paging_json).map(Some)
+    }
+}
+
+/// Checks a web source's URL and paging. Returns `{}` or an error.
+#[wasm_bindgen]
+pub fn web_check_source(name: &str, url: &str, format: &str, paging_json: &str) -> String {
+    respond(|| {
+        let format = if format == "csv" {
+            dv_core::web::WebFormat::Csv
+        } else {
+            dv_core::web::WebFormat::Json
+        };
+        dv_core::web::check_source(name, url, format, paging_of(paging_json)?.as_ref())?;
+        Ok(json!({}))
+    })
+}
+
+/// The URL of a web source's first page: `{"url"}`.
+#[wasm_bindgen]
+pub fn web_first_url(url: &str, paging_json: &str) -> String {
+    respond(|| {
+        let paging = paging_of(paging_json)?;
+        Ok(json!({ "url": dv_core::web::first_url(url, paging.as_ref()) }))
+    })
+}
+
+/// One JSON page: `{"rows": [...], "next": url or null}`. `first` is the source's URL and
+/// `index` the page's number from 0.
+#[wasm_bindgen]
+pub fn web_json_page(first: &str, paging_json: &str, body: &str, rows: &str, index: u32) -> String {
+    respond(|| {
+        let paging = paging_of(paging_json)?;
+        let page: Value =
+            serde_json::from_str(body).map_err(|e| format!("the response is not JSON: {e}"))?;
+        let rows = dv_core::web::page_rows(&page, Some(rows).filter(|r| !r.is_empty()))?;
+        let next = paging
+            .as_ref()
+            .and_then(|p| dv_core::web::next_url(first, p, &page, rows.len(), u64::from(index)));
+        Ok(json!({ "rows": rows, "next": next }))
+    })
+}
+
+/// The URL after a CSV page of `count` rows: `{"next": url or null}`.
+#[wasm_bindgen]
+pub fn web_next_url(first: &str, paging_json: &str, count: u32, index: u32) -> String {
+    respond(|| {
+        let paging = paging_of(paging_json)?;
+        let next = paging.as_ref().and_then(|p| {
+            dv_core::web::next_url(first, p, &Value::Null, count as usize, u64::from(index))
+        });
+        Ok(json!({ "next": next }))
+    })
+}
+
+// ---------------------------------------------------------------------------
 // SQLite database sources
 // ---------------------------------------------------------------------------
 

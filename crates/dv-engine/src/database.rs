@@ -5,6 +5,8 @@
 //! `DAVILIZE_CONN_<NAME>` (name upper-cased, `-` replaced by `_`), so that
 //! connection strings, passwords and file paths never enter a report.
 
+use std::sync::OnceLock;
+
 use duckdb::Connection;
 
 use crate::EngineError;
@@ -35,11 +37,25 @@ pub fn resolve_connection(connection: &str) -> Result<String, EngineError> {
     let env_var = connection_env_var(connection)?;
     match std::env::var(&env_var) {
         Ok(value) if !value.trim().is_empty() => Ok(value),
-        _ => Err(EngineError::MissingConnection {
-            connection: connection.to_string(),
-            env_var,
-        }),
+        _ => match SECRET_STORE.get().and_then(|store| store(connection)) {
+            Some(value) if !value.trim().is_empty() => Ok(value),
+            _ => Err(EngineError::MissingConnection {
+                secret: "database",
+                connection: connection.to_string(),
+                env_var,
+            }),
+        },
     }
+}
+
+type SecretStore = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+static SECRET_STORE: OnceLock<Box<SecretStore>> = OnceLock::new();
+
+/// Installs a second place connection references are looked up after the environment (the
+/// desktop app's keychain). Only the first call has an effect.
+pub fn set_secret_store(store: impl Fn(&str) -> Option<String> + Send + Sync + 'static) {
+    let _ = SECRET_STORE.set(Box::new(store));
 }
 
 /// Replaces every occurrence of `secret` in `message`, so that connection
@@ -59,7 +75,8 @@ pub(crate) fn list_tables(
 ) -> Result<Vec<(String, String)>, EngineError> {
     let mut stmt = conn.prepare(
         "SELECT table_schema, table_name FROM information_schema.tables \
-         WHERE table_catalog = ? AND table_schema NOT IN ('information_schema', 'pg_catalog') \
+         WHERE table_catalog = ? AND table_schema NOT IN \
+         ('information_schema', 'pg_catalog', 'mysql', 'performance_schema', 'sys') \
          ORDER BY table_schema, table_name",
     )?;
     let rows = stmt.query_map([catalog], |row| {

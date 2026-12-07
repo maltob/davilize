@@ -14,6 +14,7 @@ import { DashboardsPanel } from "./components/Dashboards";
 import { DataGrid } from "./components/DataGrid";
 import { DataPanel, FIELD_MIME, type FieldTarget } from "./components/DataPanel";
 import { HelpDialog } from "./components/HelpDialog";
+import { CredentialDialog, SignInDialog, WebSourceDialog } from "./components/Connections";
 import { Welcome } from "./components/Welcome";
 import { ParameterValuesBar } from "./components/Parameters";
 import { Icon } from "./components/icons";
@@ -60,7 +61,7 @@ import {
 import { clearDraft, restoreDraft, writeDraft } from "./web/api";
 import { isWeb, WEB_EXPORT_FORMATS } from "./web/platform";
 import { onEngineStarting } from "./web/status";
-import type { ApiError, CalculatedField, ColumnView, Dashboard, Dataset, OpenedReport, Parameter, Report, Visual } from "./types";
+import type { ApiError, CalculatedField, ColumnView, Dashboard, Dataset, OpenedReport, Parameter, Report, Visual, WebSource } from "./types";
 
 const ALL_EXPORT_FORMATS = [
   { value: "html", label: "HTML page" },
@@ -275,13 +276,48 @@ export default function App() {
   async function run(label: string, action: () => Promise<void>) {
     setBusy(label);
     try {
-      await action();
+      await withSignIn(action);
     } catch (err) {
       const e: ApiError = toApiError(err);
       if (e.kind !== "cancelled") notify(e.message, "error");
     } finally {
       setBusy(null);
     }
+  }
+
+  /** A connection that needs a secret or a Microsoft sign-in, waiting for the person. */
+  const [asking, setAsking] = useState<{ error: ApiError; resolve(ok: boolean): void } | null>(null);
+  const [webDialog, setWebDialog] = useState(false);
+
+  /**
+   * Runs `action`; when it fails for want of a connection's secret or a sign-in, asks for it and
+   * runs it again (a few times at most, so a wrong secret does not loop forever).
+   */
+  async function withSignIn<T>(action: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await action();
+      } catch (err) {
+        const e = toApiError(err);
+        if ((e.kind !== "credentials" && e.kind !== "sign_in") || attempt >= 3) throw err;
+        const ok = await new Promise<boolean>((resolve) => setAsking({ error: e, resolve }));
+        setAsking(null);
+        if (!ok) throw { kind: "cancelled", message: "Cancelled." };
+      }
+    }
+  }
+
+  async function addWebSource(source: WebSource) {
+    const existing = [...report.sources.map((s) => s.name), ...report.datasets.map((d) => d.name)];
+    const added = await withSignIn(() => api.addWebSource(existing, source));
+    changeReport("Add web data", (current) => ({
+      ...current,
+      sources: [...current.sources, added.source],
+      datasets: [...current.datasets, added.dataset],
+    }));
+    setSchemas((current) => ({ ...current, [added.dataset.name]: added.columns }));
+    selectDataset(added.dataset.name);
+    notify(`Added ${added.dataset.name}`);
   }
 
   /**
@@ -1008,6 +1044,7 @@ export default function App() {
             busy={busy !== null}
             onSelect={selectDataset}
             onAddFiles={addFiles}
+            onAddWeb={() => setWebDialog(true)}
             onAddField={addField}
             onSaveCalculated={saveCalculatedField}
             onDeleteCalculated={deleteCalculatedField}
@@ -1421,6 +1458,9 @@ export default function App() {
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
       <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      {webDialog && <WebSourceDialog onAdd={addWebSource} onClose={() => setWebDialog(false)} />}
+      {asking?.error.kind === "credentials" && <CredentialDialog error={asking.error} onDone={asking.resolve} />}
+      {asking?.error.kind === "sign_in" && <SignInDialog error={asking.error} onDone={asking.resolve} />}
     </div>
   );
 }

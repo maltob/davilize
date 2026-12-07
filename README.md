@@ -8,7 +8,7 @@ Status: early (version 0.3). It works end to end on the paths listed below, but 
 
 ## What it does
 
-- **Reads data** from CSV, Parquet, Arrow IPC, JSON and Excel (.xlsx) files, geographic files (GeoJSON, GeoPackage, shapefile, KML, FlatGeobuf), and from SQLite and PostgreSQL databases. Queries run in an embedded DuckDB, which spills to disk, so data larger than memory is fine. Aggregation is pushed down to SQL. Column types come from DuckDB's detection, and text columns in a CSV are also read as numbers or dates when their first 100 values say so (`$1,234.50`, `12%`, `(300)`, `n/a` among numbers, `Jan 5, 2025`); codes with leading zeros stay text. A chart never sums text: dropping a text field on a measure shelf counts it instead.
+- **Reads data** from CSV, Parquet, Arrow IPC, JSON and Excel (.xlsx) files, geographic files (GeoJSON, GeoPackage, shapefile, KML, FlatGeobuf), from SQLite, PostgreSQL, MySQL and MariaDB databases, and from web APIs that return JSON or CSV (with paging, and sign-in by password, token, API key or Microsoft account, for Microsoft Graph among others). Queries run in an embedded DuckDB, which spills to disk, so data larger than memory is fine. Aggregation is pushed down to SQL. Column types come from DuckDB's detection, and text columns in a CSV are also read as numbers or dates when their first 100 values say so (`$1,234.50`, `12%`, `(300)`, `n/a` among numbers, `Jan 5, 2025`); codes with leading zeros stay text. A chart never sums text: dropping a text field on a measure shelf counts it instead.
 - **Designs reports** in the app: pick fields, drop them on shelves, and get a bar, line, area, combo, pie, treemap, scatter, histogram, box plot, heatmap, waterfall, map (of countries, states and provinces, geo file shapes or points, over bundled world outlines), KPI (or gauge) or table chart, with suggestions for which suits your fields. Add filters (on rows or on aggregates, including "has the words", which matches other forms of a word), calculated fields and typed parameters, and search a dataset's text columns from the data view.
 - **Joins datasets** on matching columns, as inner, left, right or full joins, in the app or in the report file. A key can also look an IP address up in a CIDR network or an address range (VPN lists, ASNs, GeoIP databases), IPv4 or IPv6. A joined dataset can join others, and fields and charts use it like any other dataset.
 - **Lays out dashboards** on a grid, with drag and keyboard editing and filters shared across visuals.
@@ -17,7 +17,7 @@ Status: early (version 0.3). It works end to end on the paths listed below, but 
 - **Refreshes from the CLI** with parameter overrides and stable exit codes, for cron or Task Scheduler.
 - **Schedules** refreshes and publishes: a cron-style schedule in the report, run by `davilize schedule run` as a daemon or once with `--now` from Task Scheduler or cron.
 
-A report is one deterministic JSON file (`.dvz`) that diffs cleanly and never holds credentials. See [docs/reports.md](docs/reports.md).
+A report is one deterministic JSON file (`.dvz`) that diffs cleanly and never holds credentials: secrets come from environment variables or, in the desktop app, the system keychain. See [docs/reports.md](docs/reports.md).
 
 ## Quick start
 

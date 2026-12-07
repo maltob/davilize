@@ -113,7 +113,39 @@ export interface Visual {
 
 export type Source =
   | { name: string; type: "file"; path: string; format: "csv" | "parquet" | "arrow" | "json" | "xlsx" | "geo" }
-  | { name: string; type: "database"; kind: "sqlite" | "postgres"; connection: string };
+  | { name: string; type: "database"; kind: "sqlite" | "postgres" | "mysql"; connection: string }
+  | WebSource;
+
+/** How a web source signs in. Secrets are never in the report (see docs/reports.md). */
+export type WebAuth =
+  | { type: "anonymous" }
+  | { type: "basic" }
+  | { type: "bearer" }
+  | { type: "api_key"; header?: string | null; query?: string | null }
+  | { type: "microsoft"; client_id: string; tenant?: string; scope?: string | null };
+
+/** How a web source's pages follow each other. */
+export type Paging =
+  | { type: "next_link"; path: string }
+  | { type: "page"; param: string; start?: number }
+  | { type: "offset"; param: string; size: number; size_param?: string | null };
+
+/** A URL that returns JSON or CSV, read when the report opens. */
+export interface WebSource {
+  name: string;
+  type: "web";
+  url: string;
+  /** Omitted means json. */
+  format?: "json" | "csv";
+  /** JSON: dot-separated path to the array of rows. */
+  rows?: string | null;
+  /** Omitted means anonymous. */
+  auth?: WebAuth;
+  /** The connection reference its secret is kept under; the source's name when omitted. */
+  connection?: string | null;
+  paging?: Paging | null;
+  max_pages?: number | null;
+}
 
 /** A column computed per row from an expression over earlier columns (see docs/reports.md). */
 export interface CalculatedField {
@@ -261,6 +293,30 @@ export interface ExportSummary {
 }
 
 export interface ApiError {
-  kind: "cancelled" | "invalid" | "query" | "source" | "io" | "output" | "internal" | string;
+  kind:
+    | "cancelled"
+    | "invalid"
+    | "query"
+    | "source"
+    | "io"
+    | "output"
+    | "internal"
+    | "credentials"
+    | "sign_in"
+    | string;
   message: string;
+  /** For `credentials` and `sign_in`: the connection reference to ask for. */
+  connection?: string;
+  /** For `credentials`: what the secret is. */
+  secret?: "database" | "basic" | "bearer" | "api_key" | "microsoft";
+  /** For `sign_in`: what to sign in to. */
+  sign_in?: { client_id: string; tenant: string; scope: string };
+}
+
+/** What a person enters at Microsoft's page to sign in. */
+export interface SignInCode {
+  user_code: string;
+  verification_uri: string;
+  message: string;
+  expires_in: number;
 }

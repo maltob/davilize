@@ -360,6 +360,8 @@ impl From<EngineError> for CliError {
             EngineError::Io { .. }
             | EngineError::MissingConnection { .. }
             | EngineError::Attach { .. }
+            | EngineError::Web { .. }
+            | EngineError::SignInRequired { .. }
             | EngineError::Extension { .. } => EXIT_INPUT,
             EngineError::Duckdb(_) | EngineError::InvalidSpec(_) | EngineError::Unsupported(_) => {
                 EXIT_QUERY

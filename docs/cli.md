@@ -106,7 +106,7 @@ Run schedules as a daemon, or once with `--now`. See [scheduling.md](scheduling.
 
 | Variable | |
 |---|---|
-| `DAVILIZE_CONN_<NAME>` | Connection for a report's database source `<NAME>`: a SQLite file path or a Postgres connection string. |
+| `DAVILIZE_CONN_<NAME>` | The secret for a report's connection reference `<NAME>`: a SQLite file path or a Postgres or MySQL connection string for a database source; `user:password`, a token or an API key for a web source; an app registration's client secret for a Microsoft sign-in (see [reports](reports.md#web-sources)). |
 | `DAVILIZE_REFRESH_TOKEN` | Enables `POST /refresh` on `serve --refresh`. |
 | `AWS_*` | S3 credentials, region and `AWS_ENDPOINT_URL`. |
 

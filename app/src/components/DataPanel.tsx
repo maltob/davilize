@@ -23,6 +23,7 @@ interface Props {
   busy: boolean;
   onSelect: (dataset: string) => void;
   onAddFiles: () => void;
+  onAddWeb: () => void;
   onAddField: (column: ColumnView, target: FieldTarget) => void;
   /** Each resolves to an error message, or null when the change was applied. */
   onSaveCalculated: (dataset: string, field: CalculatedField, original: string | null) => Promise<string | null>;
@@ -63,6 +64,7 @@ export function DataPanel({
   busy,
   onSelect,
   onAddFiles,
+  onAddWeb,
   onAddField,
   onSaveCalculated,
   onDeleteCalculated,
@@ -99,6 +101,7 @@ export function DataPanel({
             disabled={busy}
             items={[
               { label: "Data files…", icon: "database", onSelect: onAddFiles },
+              { label: "Web data…", icon: "database", onSelect: onAddWeb },
               { label: "Calculated field", icon: "fx", onSelect: () => ask("calc"), disabled: !active, separator: true },
               { label: "Joined dataset", icon: "dashboard", onSelect: () => ask("join"), disabled: datasets.length === 0 },
               { label: "Parameter", icon: "at", onSelect: () => ask("param") },

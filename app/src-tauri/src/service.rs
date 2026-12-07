@@ -344,6 +344,53 @@ pub fn add_data_files(
     Ok(added)
 }
 
+/// Adds a web source (and a dataset over it) to the open report. `source.name` is a wish:
+/// it is made unique against `taken`, as file names are.
+pub fn add_web_source(
+    engine: &Engine,
+    taken: &[String],
+    mut source: Source,
+) -> Result<AddedDataset, ApiError> {
+    let taken: HashSet<String> = taken.iter().cloned().collect();
+    let name = unique_relation(&relation_base(&source.name), &taken);
+    let wanted = source.name.clone();
+    source.name = format!("{name}_source");
+    // The secret stays filed under the name the person gave it.
+    if let SourceKind::Web {
+        auth, connection, ..
+    } = &mut source.kind
+        && auth.needs_secret()
+        && connection.is_none()
+    {
+        *connection = Some(relation_base(&wanted));
+    }
+    if let SourceKind::Web {
+        url,
+        format,
+        paging,
+        ..
+    } = &source.kind
+    {
+        dv_core::web::check_source(&wanted, url, *format, paging.as_ref())
+            .map_err(ApiError::invalid)?;
+    }
+    engine.register_source(&source, Path::new(""))?;
+    let dataset = Dataset {
+        name: name.clone(),
+        source: source.name.clone(),
+        sql: None,
+        joins: Vec::new(),
+        calculated_fields: Vec::new(),
+    };
+    engine.register_dataset(&dataset)?;
+    let columns = column_views(engine.schema(&name)?);
+    Ok(AddedDataset {
+        source,
+        dataset,
+        columns,
+    })
+}
+
 /// Opens a `.dvz` file in a fresh engine. Relative source paths resolve against the report's folder.
 pub fn open_report(path: &Path) -> Result<(Engine, OpenedReport), ApiError> {
     let mut report = Report::load(path)?;

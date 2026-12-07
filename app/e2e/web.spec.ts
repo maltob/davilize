@@ -511,6 +511,52 @@ test("IP addresses look up CIDR networks and ranges, and export as a CSV beside 
   expect(twb.bytes.includes(".traffic.csv")).toBe(true);
 });
 
+test("web data with pages is read into a dataset, and a key is asked for", async ({ page }) => {
+  // A stand-in API: two pages linked by "next", and a keyed endpoint. Both allow cross-origin requests.
+  await page.route("https://api.example.test/**", async (route) => {
+    const url = new URL(route.request().url());
+    const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    if (url.pathname === "/keyed") {
+      const ok = route.request().headers()["x-api-key"] === "k-123";
+      await route.fulfill({ status: ok ? 200 : 401, headers: cors, json: ok ? [{ city: "Oslo" }] : { error: "no" } });
+      return;
+    }
+    const second = url.searchParams.get("cursor") === "2";
+    await route.fulfill({
+      headers: cors,
+      json: second
+        ? { data: [{ region: "East", sales: 5 }] }
+        : { data: [{ region: "North", sales: 10 }, { region: "South", sales: 7 }], links: { next: "/sales?cursor=2" } },
+    });
+  });
+  await page.getByRole("button", { name: "Try the sample report" }).click();
+  await expect(page).toHaveTitle(/Sample sales - Davilize/);
+
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Web data…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add web data" });
+  await dialog.getByLabel("Name").fill("api_sales");
+  await dialog.getByLabel("URL").fill("https://api.example.test/sales");
+  await dialog.getByLabel("More pages").selectOption("next_link");
+  await dialog.getByLabel("Next link is at").fill("links.next");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Added api_sales")).toBeVisible();
+
+  // An API key is asked for, then the source is read with it.
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Web data…" }).click();
+  const second = page.getByRole("dialog", { name: "Add web data" });
+  await second.getByLabel("Name").fill("keyed");
+  await second.getByLabel("URL").fill("https://api.example.test/keyed");
+  await second.getByLabel("Sign-in").selectOption("api_key");
+  await second.getByRole("button", { name: "Add" }).click();
+  const ask = page.getByRole("dialog", { name: "Sign in to keyed" });
+  await ask.getByLabel("API key").fill("k-123");
+  await ask.getByRole("button", { name: "Save and continue" }).click();
+  await expect(page.getByText("Added keyed")).toBeVisible();
+});
+
 test("calculated fields from a report are listed", async ({ page }) => {
   await choose(page, "Open report", [example("sample_params.dvz"), example("sample.csv")]);
   await expect(page).toHaveTitle(/Sample sales \(parameters\) - Davilize/);
