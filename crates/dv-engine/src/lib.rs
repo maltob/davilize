@@ -364,6 +364,9 @@ impl Engine {
         dataset
             .validate_joins()
             .map_err(|e| EngineError::InvalidSpec(e.to_string()))?;
+        if dataset.needs_inet() {
+            self.load_extension("inet")?;
+        }
         let base = if !dataset.joins.is_empty() {
             self.join_base(dataset)?
         } else {
@@ -596,6 +599,28 @@ impl Engine {
     /// Runs DuckDB's `SUMMARIZE` over a relation (per-column statistics).
     pub fn profile(&self, relation: &str) -> Result<Vec<RecordBatch>, EngineError> {
         self.query(&format!("SUMMARIZE {}", sql::quote_ident(relation)))
+    }
+
+    /// Writes the rows of `relation` to a CSV file at `path`, with a header row, leaving out
+    /// the columns in `exclude`.
+    pub fn write_csv(
+        &self,
+        relation: &str,
+        exclude: &[String],
+        path: &Path,
+    ) -> Result<(), EngineError> {
+        let select = if exclude.is_empty() {
+            "*".to_string()
+        } else {
+            let names: Vec<String> = exclude.iter().map(|c| sql::quote_ident(c)).collect();
+            format!("* EXCLUDE ({})", names.join(", "))
+        };
+        self.conn.execute_batch(&format!(
+            "COPY (SELECT {select} FROM {}) TO {} (HEADER, DELIMITER ',')",
+            sql::quote_ident(relation),
+            sql::quote_literal(&path.to_string_lossy())
+        ))?;
+        Ok(())
     }
 
     /// Every value of `column` in `relation` as text, in row order; NULL is empty.

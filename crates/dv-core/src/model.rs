@@ -394,6 +394,24 @@ impl Dataset {
 }
 
 impl Dataset {
+    /// Whether this dataset may use IP addresses (DuckDB's `inet` extension): an IP join, or
+    /// a query or calculated field that mentions INET. A loose test, erring towards yes.
+    pub fn needs_inet(&self) -> bool {
+        let mentions = |text: &str| {
+            let lower = text.to_ascii_lowercase();
+            lower.contains("inet") || lower.contains("<<=") || lower.contains(">>=")
+        };
+        self.joins
+            .iter()
+            .flat_map(|j| &j.on)
+            .any(|k| !k.matches.is_equal())
+            || self.sql.as_deref().is_some_and(mentions)
+            || self
+                .calculated_fields
+                .iter()
+                .any(|f| mentions(&f.expression))
+    }
+
     /// Checks join shape: no `sql` alongside `joins`, at least one key per join, and
     /// non-empty key columns. The engine checks that the columns exist.
     pub fn validate_joins(&self) -> Result<(), CoreError> {
@@ -419,6 +437,22 @@ impl Dataset {
                         "dataset '{}': join with '{}' has a key with an empty column name",
                         self.name, join.with
                     )));
+                }
+                let end = key.right_end.as_deref().map(str::trim);
+                match (key.matches, end) {
+                    (KeyMatch::IpInRange, None | Some("")) => {
+                        return Err(invalid(format!(
+                            "dataset '{}': join with '{}' matches '{}' to a range and needs the column with the range's last address",
+                            self.name, join.with, key.left
+                        )));
+                    }
+                    (KeyMatch::Equal | KeyMatch::IpInNetwork, Some(_)) => {
+                        return Err(invalid(format!(
+                            "dataset '{}': join with '{}' sets right_end on a key that is not a range",
+                            self.name, join.with
+                        )));
+                    }
+                    _ => {}
                 }
             }
         }
@@ -449,12 +483,39 @@ pub enum JoinKind {
     Full,
 }
 
-/// One equality condition of a join: `left` is a column of the left side
-/// (the source and earlier joins), `right` a column of `with`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One condition of a join: `left` is a column of the left side (the source and earlier
+/// joins), `right` a column of `with`. By default the two are equal; IP matches look an
+/// address up in a network or a range.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinKey {
     pub left: String,
     pub right: String,
+    /// How `left` matches `right`. Omitted means equal.
+    #[serde(rename = "match", default, skip_serializing_if = "KeyMatch::is_equal")]
+    pub matches: KeyMatch,
+    /// For [`KeyMatch::IpInRange`]: the column of `with` holding the last address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right_end: Option<String>,
+}
+
+/// How a join key's columns match.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyMatch {
+    /// `left` equals `right`.
+    #[default]
+    Equal,
+    /// The IP address in `left` is in the network in `right`, in CIDR notation
+    /// (`10.0.0.0/8`, `2001:db8::/32`). A bare address is a network of one.
+    IpInNetwork,
+    /// The IP address in `left` is between the addresses in `right` and `right_end`.
+    IpInRange,
+}
+
+impl KeyMatch {
+    pub fn is_equal(&self) -> bool {
+        *self == KeyMatch::Equal
+    }
 }
 
 /// A column computed from an expression over the dataset's columns, e.g.
@@ -1240,6 +1301,7 @@ mod tests {
                 on: vec![JoinKey {
                     left: "region".into(),
                     right: "region".into(),
+                    ..Default::default()
                 }],
             }],
             calculated_fields: vec![],

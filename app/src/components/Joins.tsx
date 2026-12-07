@@ -10,7 +10,7 @@ import {
   joinNameError,
   joinableRelations,
 } from "../model";
-import type { ColumnView, Dataset, JoinKey, JoinKind, Report } from "../types";
+import type { ColumnView, Dataset, JoinKey, JoinKind, KeyMatch, Report } from "../types";
 import { Icon, SectionToggle } from "./icons";
 /** The small "+" beside a section title. */
 const addIcon =
@@ -39,7 +39,21 @@ interface KeyDraft {
   id: number;
   left: string;
   right: string;
+  match: KeyMatch;
+  /** For an IP range: the column with the last address. */
+  rightEnd: string;
 }
+
+/** How a key matches, as offered in the form. */
+const MATCHES: { value: KeyMatch; label: string; title: string }[] = [
+  { value: "equal", label: "=", title: "Equal" },
+  {
+    value: "ip_in_network",
+    label: "IP in network",
+    title: "The IP address is in the network, written in CIDR notation (10.0.0.0/8, 2001:db8::/32)",
+  },
+  { value: "ip_in_range", label: "IP in range", title: "The IP address is between a first and a last address" },
+];
 
 /** Joined datasets of the report: list, add, edit and delete. */
 export function JoinsSection({ report, schemas, onSave, onDelete, onCancelEdit, newRequest }: Props & { newRequest?: number }) {
@@ -218,7 +232,13 @@ function JoinForm({
   const [right, setRight] = useState(firstJoin?.with ?? "");
   const [kind, setKind] = useState<JoinKind>(firstJoin ? joinKindOf(firstJoin) : "inner");
   const nextKey = useRef(0);
-  const newKey = (key: JoinKey): KeyDraft => ({ id: nextKey.current++, left: key.left, right: key.right });
+  const newKey = (key: JoinKey): KeyDraft => ({
+    id: nextKey.current++,
+    left: key.left,
+    right: key.right,
+    match: key.match ?? "equal",
+    rightEnd: key.right_end ?? "",
+  });
   const [keys, setKeys] = useState<KeyDraft[]>(() => {
     return firstJoin?.on.length ? firstJoin.on.map(newKey) : [newKey({ left: "", right: "" })];
   });
@@ -252,7 +272,7 @@ function JoinForm({
         : "Only datasets defined before this one can be joined, and fewer than two are.";
   const leftError = left === "" ? "Choose the left dataset." : null;
   const rightError = right === "" ? "Choose the right dataset." : left !== "" && right === left ? "Choose two different datasets." : null;
-  const keyList: JoinKey[] = keys.map((k) => ({ left: k.left, right: k.right }));
+  const keyList: JoinKey[] = keys.map((k) => ({ left: k.left, right: k.right, match: k.match, right_end: k.rightEnd }));
   const keysError = joinKeysError(keyList);
 
   const blocker = setupError ?? nameError ?? leftError ?? rightError ?? keysError;
@@ -384,7 +404,13 @@ function JoinForm({
             const next = e.target.value;
             setRight(next);
             const columns = schemas[next]?.map((c) => c.name) ?? [];
-            setKeys((list) => list.map((k) => ({ ...k, right: columns.includes(k.right) ? k.right : "" })));
+            setKeys((list) =>
+              list.map((k) => ({
+                ...k,
+                right: columns.includes(k.right) ? k.right : "",
+                rightEnd: columns.includes(k.rightEnd) ? k.rightEnd : "",
+              })),
+            );
           }}
           className={control}
           aria-invalid={rightError !== null && right !== ""}
@@ -424,22 +450,52 @@ function JoinForm({
                   </option>
                 ))}
               </select>
-              <span aria-hidden="true" className="text-xs font-semibold text-muted">
-                =
-              </span>
               <select
-                aria-label={`Key ${index + 1}: column of ${columnsLabel(right, "right")}`}
+                aria-label={`Key ${index + 1}: how it matches`}
+                title={MATCHES.find((m) => m.value === key.match)?.title}
+                value={key.match}
+                onChange={(e) => updateKey(key.id, { match: e.target.value as KeyMatch })}
+                className={`${control.replace("w-full", "w-auto")} shrink-0`}
+              >
+                {MATCHES.map((m) => (
+                  <option key={m.value} value={m.value} title={m.title}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={`Key ${index + 1}: ${key.match === "ip_in_range" ? "first address" : key.match === "ip_in_network" ? "network" : "column"} of ${columnsLabel(right, "right")}`}
                 value={key.right}
                 onChange={(e) => updateKey(key.id, { right: e.target.value })}
                 className={`${control} min-w-0 flex-1`}
               >
-                <option value="">Choose column</option>
+                <option value="">{key.match === "ip_in_range" ? "First address" : key.match === "ip_in_network" ? "Network (CIDR)" : "Choose column"}</option>
                 {rightColumns.map((c) => (
                   <option key={c.name} value={c.name}>
                     {c.name}
                   </option>
                 ))}
               </select>
+              {key.match === "ip_in_range" && (
+                <>
+                  <span aria-hidden="true" className="text-xs font-semibold text-muted">
+                    to
+                  </span>
+                  <select
+                    aria-label={`Key ${index + 1}: last address of ${columnsLabel(right, "right")}`}
+                    value={key.rightEnd}
+                    onChange={(e) => updateKey(key.id, { rightEnd: e.target.value })}
+                    className={`${control} min-w-0 flex-1`}
+                  >
+                    <option value="">Last address</option>
+                    {rightColumns.map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
               <button
                 type="button"
                 className={small}

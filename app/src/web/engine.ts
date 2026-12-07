@@ -64,6 +64,19 @@ function needsTextSearch(visual: Visual): boolean {
   return (visual.filters ?? []).some((f) => f.op === "matches");
 }
 
+/**
+ * Whether a dataset may use IP addresses (DuckDB's inet extension): an IP join, or a query or
+ * calculated field that mentions INET. Loose, as in Rust's `Dataset::needs_inet`.
+ */
+export function needsInet(dataset: Dataset): boolean {
+  const mentions = (text: string) => /inet|<<=|>>=/i.test(text);
+  return (
+    (dataset.joins ?? []).some((j) => j.on.some((k) => (k.match ?? "equal") !== "equal")) ||
+    mentions(dataset.sql ?? "") ||
+    (dataset.calculated_fields ?? []).some((f) => mentions(f.expression))
+  );
+}
+
 /** Files a Shapefile reads beside its .shp, by extension. */
 const SHAPEFILE_PARTS = ["shx", "dbf", "prj", "cpg"];
 
@@ -317,6 +330,7 @@ class WebEngine {
   private async datasetBody(dataset: Dataset): Promise<string> {
     const w = await wasm();
     unwrap(w.check_dataset(JSON.stringify(dataset)));
+    if (needsInet(dataset)) await loadExtension("inet");
     const relations: Record<string, string[]> = {};
     const joins = dataset.joins ?? [];
     // A database source exposes several tables, so it is not one relation a dataset can read or join.
@@ -658,6 +672,7 @@ class WebEngine {
         const data = source.type === "file" ? await readFile(source.path) : undefined;
         if (source.type === "file" && data) w.vfs_put(baseName(source.path), data);
       }
+      await this.writeSnapshots(report, format, `${stem}.pbix`);
       // A .pbix stores data. The engine supplies what Rust cannot compute itself: the values
       // of calculated columns, and every column of a custom-SQL dataset (kept as a snapshot).
       const values: Record<string, Record<string, string[]>> = {};
@@ -690,6 +705,7 @@ class WebEngine {
         if (source.type === "file" && data) w.vfs_put(baseName(source.path), data);
       }
       const out = format === "pbip" ? `${stem}_pbip` : `${stem}.${format}`;
+      await this.writeSnapshots(report, format, out);
       const written = unwrap<{ files: string[]; warnings: string[] }>(
         w.interop_export(JSON.stringify(report), format, out),
       );
@@ -708,6 +724,27 @@ class WebEngine {
     }
     const written = downloadAll(`${stem}-${format}.zip`, files);
     return { files: written, warnings: [] };
+  }
+
+  /**
+   * Writes the datasets Power BI and Tableau cannot rebuild (custom SQL, IP lookups) as CSV files
+   * in the export store, where the export reads them and ships them beside its file.
+   */
+  private async writeSnapshots(report: Report, format: string, out: string): Promise<void> {
+    const w = await wasm();
+    const { snapshots } = unwrap<{ snapshots: { dataset: string; exclude: string[]; path: string }[] }>(
+      w.interop_snapshots(JSON.stringify(report), format, out),
+    );
+    if (snapshots.length === 0) return;
+    const { db } = await duck();
+    for (const snapshot of snapshots) {
+      const select = snapshot.exclude.length ? `* EXCLUDE (${snapshot.exclude.map(quote).join(", ")})` : "*";
+      const name = `dv_snapshot_${snapshot.dataset}.csv`;
+      await this.run(`COPY (SELECT ${select} FROM ${quote(snapshot.dataset)}) TO ${literal(name)} (HEADER, DELIMITER ',')`);
+      const bytes: Uint8Array = await db.copyFileToBuffer(name);
+      await db.dropFile(name);
+      w.vfs_put(snapshot.path, bytes);
+    }
   }
 
   /** Puts the bundled sample report and its data in the file store. */

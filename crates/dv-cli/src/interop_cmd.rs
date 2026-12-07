@@ -95,10 +95,17 @@ pub fn export_file(input: &Path, format: InteropFormat, out: &Path, log: &Log) -
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    let exported = if matches!(format, InteropFormat::Pbix) {
-        // A .pbix stores calculated columns with their data: the engine computes it.
+    // A .pbix stores calculated columns with their data, and datasets Power BI and Tableau
+    // cannot rebuild (SQL, IP lookups) are saved as CSV files: the engine computes both.
+    let snapshots = dv_interop::snapshots(&report, format.format(), out);
+    let exported = if matches!(format, InteropFormat::Pbix) || !snapshots.is_empty() {
         let engine = Engine::new()?;
         engine.register_report(&report, &report_dir)?;
+        let write = |s: &dv_interop::Snapshot| {
+            engine
+                .write_csv(&s.dataset, &s.exclude, &s.path)
+                .map_err(|e| e.to_string())
+        };
         let compute = |dataset: &str, column: &str| {
             engine
                 .column_text(dataset, column)
@@ -118,6 +125,7 @@ pub fn export_file(input: &Path, format: InteropFormat, out: &Path, log: &Log) -
         let options = ExportOptions {
             column_values: Some(&compute),
             dataset_columns: Some(&describe),
+            write_snapshot: Some(&write),
         };
         dv_interop::export_with(&report, &report_dir, format.format(), out, &options)
     } else {

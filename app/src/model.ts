@@ -794,12 +794,23 @@ export function datasetDependents(report: Report, name: string): string[] {
 }
 
 /** Checks the keys of a join: each needs a column on both sides, and no two keys are the same. */
+/** A key as saved: `match` only when it is not equal, `right_end` only for a range. */
+export function cleanKey(key: JoinKey): JoinKey {
+  const match = key.match ?? "equal";
+  if (match === "equal") return { left: key.left, right: key.right };
+  if (match === "ip_in_network") return { left: key.left, right: key.right, match };
+  return { left: key.left, right: key.right, match, right_end: key.right_end ?? "" };
+}
+
 export function joinKeysError(keys: JoinKey[]): string | null {
   if (keys.length === 0) return "Add at least one key.";
   if (keys.some((k) => k.left === "" || k.right === "")) return "Choose a column on both sides of every key.";
+  if (keys.some((k) => k.match === "ip_in_range" && !k.right_end)) {
+    return "Choose the column with the last address of each range.";
+  }
   const seen = new Set<string>();
   for (const k of keys) {
-    const id = JSON.stringify([k.left, k.right]);
+    const id = JSON.stringify([k.left, k.right, k.match ?? "equal", k.right_end ?? ""]);
     if (seen.has(id)) return "Two keys are the same. Remove one of them.";
     seen.add(id);
   }
@@ -818,7 +829,7 @@ export function buildJoinedDataset(
   keys: JoinKey[],
   base: Dataset | null = null,
 ): Dataset {
-  const join: Join = { with: right, kind, on: keys.map((k) => ({ left: k.left, right: k.right })) };
+  const join: Join = { with: right, kind, on: keys.map(cleanKey) };
   const next: Dataset = { name, source: left, joins: [join, ...(base?.joins ?? []).slice(1)] };
   if (base?.calculated_fields && base.calculated_fields.length > 0) next.calculated_fields = base.calculated_fields;
   return next;

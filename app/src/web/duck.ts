@@ -49,7 +49,7 @@ const extensions = new Map<string, Promise<void>>();
  * Loads a DuckDB extension once, from this site. Large ones (fts, spatial) are only fetched here,
  * the first time a report needs them; the service worker then keeps them for offline use.
  */
-export function loadExtension(name: "excel" | "fts" | "spatial"): Promise<void> {
+export function loadExtension(name: "excel" | "fts" | "inet" | "spatial"): Promise<void> {
   let loaded = extensions.get(name);
   if (!loaded) {
     loaded = (async () => {

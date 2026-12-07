@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
   addJoinedDataset,
   buildJoinedDataset,
+  cleanKey,
   datasetDependents,
   datasetsToRefresh,
   describeJoin,
@@ -313,5 +314,35 @@ describe("datasetsToRefresh", () => {
     const before = addJoinedDataset(report(), joined);
     const after = removeDataset(before, "orders_regions");
     assert.deepEqual(datasetsToRefresh(before, after), []);
+  });
+});
+
+describe("IP lookup keys", () => {
+  test("a range needs its last-address column", () => {
+    assert.notEqual(joinKeysError([{ left: "ip", right: "first", match: "ip_in_range" }]), null);
+    assert.equal(joinKeysError([{ left: "ip", right: "first", match: "ip_in_range", right_end: "last" }]), null);
+  });
+
+  test("keys are saved with only the fields their match uses", () => {
+    assert.deepEqual(cleanKey({ left: "a", right: "b", match: "equal", right_end: "x" }), { left: "a", right: "b" });
+    assert.deepEqual(cleanKey({ left: "ip", right: "cidr", match: "ip_in_network", right_end: "" }), {
+      left: "ip",
+      right: "cidr",
+      match: "ip_in_network",
+    });
+    assert.deepEqual(cleanKey({ left: "ip", right: "f", match: "ip_in_range", right_end: "l" }), {
+      left: "ip",
+      right: "f",
+      match: "ip_in_range",
+      right_end: "l",
+    });
+  });
+
+  test("the same columns matched two ways are different keys", () => {
+    const keys = [
+      { left: "ip", right: "cidr" },
+      { left: "ip", right: "cidr", match: "ip_in_network" as const },
+    ];
+    assert.equal(joinKeysError(keys), null);
   });
 });

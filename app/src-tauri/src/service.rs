@@ -849,10 +849,17 @@ fn export_interop(
         Format::Pbix => dir.join(format!("{stem}.pbix")),
         _ => dir.join(format!("{stem}_pbip")),
     };
-    let exported = if format == Format::Pbix {
-        // A .pbix stores calculated columns with their data: the engine computes it.
+    // A .pbix stores calculated columns with their data, and datasets Power BI and Tableau
+    // cannot rebuild (SQL, IP lookups) are saved as CSV files: the engine computes both.
+    let snapshots = dv_interop::snapshots(report, format, &out);
+    let exported = if format == Format::Pbix || !snapshots.is_empty() {
         let engine = Engine::new()?;
         engine.register_report(report, Path::new(""))?;
+        let write = |s: &dv_interop::Snapshot| {
+            engine
+                .write_csv(&s.dataset, &s.exclude, &s.path)
+                .map_err(|e| e.to_string())
+        };
         let compute = |dataset: &str, column: &str| {
             engine
                 .column_text(dataset, column)
@@ -872,6 +879,7 @@ fn export_interop(
         let options = dv_interop::ExportOptions {
             column_values: Some(&compute),
             dataset_columns: Some(&describe),
+            write_snapshot: Some(&write),
         };
         dv_interop::export_with(report, Path::new(""), format, &out, &options)
     } else {

@@ -569,11 +569,13 @@ fn import_datasource(ds: Node<'_, '_>, ctx: &mut Ctx<'_>, report: &mut Report) -
                         JoinKey {
                             left: c1.clone(),
                             right: c2.clone(),
+                            ..Default::default()
                         }
                     } else {
                         JoinKey {
                             left: c2.clone(),
                             right: c1.clone(),
+                            ..Default::default()
                         }
                     }
                 })

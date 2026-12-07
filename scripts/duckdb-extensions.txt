@@ -14,3 +14,4 @@ excel    precache   6a96bc7f47c4a622c7e9bc6aa8f5f17fe79611fde47be4bb30a583a2d38e
 icu      precache   3a180a5c2948c7a6d84e1afa3c9cb2df1c0f5b58e39262e5483e7688f301b110
 fts      on-demand  deb59d9bbd21bd703ce0a494fea28b35aa05c1baf3a09ccf11a0c3256295a8fb
 spatial  on-demand  078fd6e1d9236835d1731e2df893723a5a2a91e41ac0fab802972bcd1db2d9d6
+inet     on-demand  fb175a07597d7509f33d97589cc31a353935deb5005ab4b744f3868c2d2cc0aa

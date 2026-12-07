@@ -134,6 +134,8 @@ pub const ALLOWED_TYPES: &[&str] = &[
     "TIMESTAMPTZ",
     "TIMESTAMP WITH TIME ZONE",
     "INTERVAL",
+    // IP addresses and networks (inet extension), IPv4 and IPv6: CAST(ip AS INET).
+    "INET",
 ];
 
 /// Operators allowed in calculated fields (DuckDB reports them as functions with
@@ -141,6 +143,8 @@ pub const ALLOWED_TYPES: &[&str] = &[
 pub const ALLOWED_OPERATORS: &[&str] = &[
     "+", "-", "*", "/", "//", "%", "^", "**", "||", "=", "<>", "!=", "<", "<=", ">", ">=", "~~",
     "!~~", "~~*", "!~~*",
+    // INET containment: ip <<= network (contained by or equal), network >>= ip.
+    "<<=", ">>=",
 ];
 
 /// Rejects text that has no place in a single-line expression, before parsing.
@@ -382,6 +386,7 @@ fn check_function(node: &Value) -> Result<(), String> {
     let lower = name.to_ascii_lowercase();
     if ALLOWED_FUNCTIONS.contains(&lower.as_str())
         || crate::geo::SPATIAL_FUNCTIONS.contains(&lower.as_str())
+        || crate::ip::IP_FUNCTIONS.contains(&lower.as_str())
     {
         Ok(())
     } else {

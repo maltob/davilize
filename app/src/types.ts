@@ -124,10 +124,20 @@ export interface CalculatedField {
 
 export type JoinKind = "inner" | "left" | "right" | "full";
 
-/** One equality condition of a join: a column of the left side, and a column of `with`. */
+/**
+ * How a join key matches: equal (the default), an IP address in a CIDR network, or an IP address
+ * between a first and last address.
+ */
+export type KeyMatch = "equal" | "ip_in_network" | "ip_in_range";
+
+/** One condition of a join: a column of the left side, and a column of `with`. */
 export interface JoinKey {
   left: string;
   right: string;
+  /** Omitted means equal. */
+  match?: KeyMatch;
+  /** For `ip_in_range`: the column of `with` with the range's last address. */
+  right_end?: string | null;
 }
 
 /**

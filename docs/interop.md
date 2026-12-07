@@ -136,12 +136,26 @@ is exactly one aggregate (`SUM([Sales])`, `SUM(Sales[Amount])`), which becomes a
 on the visuals that use it. Imported expressions are checked against the calculated-field
 allowlist and dropped if refused.
 
+## Datasets saved as CSV files
+
+Power BI and Tableau cannot run a dataset's custom SQL or its IP lookups (an address in a
+CIDR network or a range, see [reports](reports.md#ip-lookups)). When exporting a `.twb`,
+`.twbx`, `.pbit` or `.pbip`, the CLI, the app and the web version run such datasets in the
+engine and save their rows as `<export name>.<dataset>.csv` beside the export (inside the
+project folder for `.pbip`; packed inside a `.twbx`). The exported file reads that CSV
+instead, with a warning naming it. Calculated fields are left out of the CSV and exported
+as usual. A `.pbix` already stores SQL datasets as a snapshot, so only IP lookups are saved
+this way for it. The rows are a snapshot: export again to refresh them.
+
+Library users pass `ExportOptions::write_snapshot`; `dv_interop::snapshots` lists the files
+it will be asked for. Without it the export goes ahead as before, with a warning.
+
 ## What does not convert
 
 - Sources other than CSV when exporting (databases, Parquet, JSON, Arrow). Databases
   and extracts (`.hyper`) are skipped when importing.
-- Custom SQL datasets in a workbook or Power BI template (a `.pbix` stores a snapshot),
-  row limits, `is_null`-style edge filters in some forms, and
+- Custom SQL datasets and IP lookups as live queries: they are exported as CSV snapshots
+  (see above). Row limits, `is_null`-style edge filters in some forms, and
   measure aliases (the output name becomes `<agg>_<field>`).
 - Chart types Davilize lacks (dual axis, funnel and others): imported as the nearest
   chart, with a warning. Power BI map, filled map, shape map and Azure map visuals, and

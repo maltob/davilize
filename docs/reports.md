@@ -73,6 +73,25 @@ A dataset can join its source to other relations. `joins` is a list, applied in 
 
 `examples/sample_joined.dvz` is a complete report that uses this join, with `examples/regions.csv` as the second source.
 
+#### IP lookups
+
+A key can look an IP address up instead of matching it exactly, for example to label log lines with the VPN, ASN or country of a CIDR list or a GeoIP database. Set `match` on the key:
+
+- `ip_in_network`: the address in `left` is in the network in `right`, written in CIDR notation (`10.0.0.0/8`, `2001:db8::/32`). A bare address is a network of one.
+- `ip_in_range`: the address in `left` is between the addresses in `right` and `right_end`, as in GeoIP CSV files that list a first and last address per row.
+
+```json
+{ "name": "logs_by_network", "source": "logs",
+  "joins": [
+    { "with": "vpn_networks", "kind": "left",
+      "on": [ { "left": "client_ip", "right": "cidr", "match": "ip_in_network" } ] },
+    { "with": "geoip", "kind": "left",
+      "on": [ { "left": "client_ip", "right": "first_ip", "right_end": "last_ip", "match": "ip_in_range" } ] }
+  ] }
+```
+
+IPv4 and IPv6 both work. Columns may be text or `INET`; text that is not an address matches nothing. A range only matches addresses of its own family. `match` defaults to `equal`. In the app, choose "IP in network" or "IP in range" between a key's columns. IP lookups use DuckDB's `inet` extension, which loads when a report needs it (the web version downloads it once, then keeps it for offline use). Power BI and Tableau cannot join this way: see [interop](interop.md#datasets-saved-as-csv-files).
+
 ### Calculated fields
 
 ```json
@@ -90,6 +109,7 @@ Allowed:
   - Text: length, char_length, lower, upper, trim, ltrim, rtrim, substring, substr, replace, concat, concat_ws, left, right, reverse, starts_with, ends_with, contains.
   - Conditional: coalesce, ifnull, nullif, if, iif.
   - Spatial (for `geo` sources): the `st_*` functions of DuckDB's spatial extension, such as st_area, st_centroid, st_x, st_y, st_distance, st_contains and st_geomfromgeojson.
+  - IP addresses: casts to `INET` (an IPv4 or IPv6 address, or a CIDR network), `host`, `family` (4 or 6), `network`, `broadcast`, `netmask`, and the containment operators `<<=` (address in network) and `>>=` (network contains address). For example `TRY_CAST(client_ip AS INET) <<= CAST('10.0.0.0/8' AS INET)`. INET values compare, so `BETWEEN` tests a range.
   - Time zones: `timezone(zone, ts)`, and casts to `TIMESTAMPTZ`. Sessions run in UTC everywhere, so results do not depend on the computer's time zone.
   - Dates: year, month, day, hour, minute, second, dayofweek, dayofyear, weekday, week, quarter, date_part, date_trunc, datediff, date_diff, date_add, date_sub, make_date, strftime, strptime.
 

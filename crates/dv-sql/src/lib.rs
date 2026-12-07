@@ -12,14 +12,15 @@
 pub mod calc;
 pub mod geo;
 pub mod infer;
+pub mod ip;
 pub mod query;
 pub mod search;
 
 use std::collections::HashSet;
 
 use dv_core::{
-    Aggregate, Dataset, Filter, FilterOp, FilterScope, JoinKind, Limit, Measure, SortDirection,
-    Visual,
+    Aggregate, Dataset, Filter, FilterOp, FilterScope, JoinKind, KeyMatch, Limit, Measure,
+    SortDirection, Visual,
 };
 use serde_json::Value;
 
@@ -479,19 +480,38 @@ pub fn join_select(dataset: &Dataset, columns_of: RelationColumns<'_>) -> Result
                     dataset.name, key.left, dataset.source
                 ))
             })?;
-            let right = find_column(&right_columns, &key.right).ok_or_else(|| {
-                SqlError::InvalidSpec(format!(
-                    "join on dataset '{}': column '{}' not found in '{}'",
-                    dataset.name, key.right, join.with
-                ))
-            })?;
-            conditions.push(format!(
-                "{}.{} = {}.{}",
-                quote_ident("l"),
-                quote_ident(left),
-                quote_ident("r"),
-                quote_ident(right)
-            ));
+            let right_column = |name: &str| {
+                find_column(&right_columns, name).ok_or_else(|| {
+                    SqlError::InvalidSpec(format!(
+                        "join on dataset '{}': column '{}' not found in '{}'",
+                        dataset.name, name, join.with
+                    ))
+                })
+            };
+            let right = right_column(&key.right)?;
+            let l = format!("{}.{}", quote_ident("l"), quote_ident(left));
+            let r = format!("{}.{}", quote_ident("r"), quote_ident(right));
+            // IP matches read text or INET columns; text that is not an address matches nothing.
+            let inet = |column: &str| format!("TRY_CAST({column} AS INET)");
+            conditions.push(match key.matches {
+                KeyMatch::Equal => format!("{l} = {r}"),
+                KeyMatch::IpInNetwork => format!("{} <<= {}", inet(&l), inet(&r)),
+                KeyMatch::IpInRange => {
+                    let end_name = key.right_end.as_deref().unwrap_or_default();
+                    let end = format!(
+                        "{}.{}",
+                        quote_ident("r"),
+                        quote_ident(right_column(end_name)?)
+                    );
+                    // BETWEEN on INET compares within one family; mixed families never match.
+                    format!(
+                        "{0} BETWEEN {1} AND {2} AND family({0}) = family({1})",
+                        inet(&l),
+                        inet(&r),
+                        inet(&end)
+                    )
+                }
+            });
         }
 
         let mut taken: HashSet<String> = left_columns

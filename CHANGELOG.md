@@ -2,6 +2,13 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
+## Unreleased
+
+### Added
+- IP addresses: `INET` casts (IPv4 and IPv6, CIDR networks), `host`, `family`, `network`, `broadcast`, `netmask` and the `<<=` / `>>=` containment operators in calculated fields and dataset SQL.
+- IP lookup joins: match an address to a CIDR network (`ip_in_network`) or to a first-and-last address range (`ip_in_range`), for VPN lists, ASNs or GeoIP databases. The join editor offers "IP in network" and "IP in range". DuckDB's `inet` extension loads only when a report needs it.
+- Tableau and Power BI export save datasets those tools cannot rebuild (custom SQL, IP lookups) as CSV files beside the export, and point the exported file at them, with a warning.
+
 ## 0.4.2 (2026-12-06)
 
 ### Added

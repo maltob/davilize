@@ -286,6 +286,7 @@ fn check_function(node: &Value) -> Result<(), String> {
     if ALLOWED_FUNCTIONS.contains(&lower.as_str())
         || QUERY_FUNCTIONS.contains(&lower.as_str())
         || crate::geo::SPATIAL_FUNCTIONS.contains(&lower.as_str())
+        || crate::ip::IP_FUNCTIONS.contains(&lower.as_str())
     {
         Ok(())
     } else {

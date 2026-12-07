@@ -459,6 +459,58 @@ test("a report with a join opens and aggregates across it", async ({ page }) => 
   for (const manager of ["Ann", "Bo", "Cy", "Dee"]) await expect(firstChart(page)).toContainText(manager);
 });
 
+test("IP addresses look up CIDR networks and ranges, and export as a CSV beside the workbook", async ({ page }, testInfo) => {
+  const csv = (...rows: string[]) => rows.join("\n") + "\n";
+  writeFileSync(
+    testInfo.outputPath("logs.csv"),
+    csv("ip,bytes", "10.1.2.3,100", "10.9.9.9,50", "192.168.5.9,200", "2001:db8::7,400", "8.8.8.8,300"),
+  );
+  writeFileSync(
+    testInfo.outputPath("vpns.csv"),
+    csv("cidr,vpn", "10.0.0.0/8,VPN-A", "192.168.0.0/16,Office", "2001:db8::/32,VPN-6"),
+  );
+  writeFileSync(testInfo.outputPath("geoip.csv"), csv("first,last,country", "8.8.8.0,8.8.8.255,US"));
+  const file = (name: string) => ({ name, type: "file", path: `${name}.csv`, format: "csv" });
+  const report = {
+    version: 1,
+    name: "Traffic",
+    sources: [file("logs"), file("vpns"), file("geoip")],
+    datasets: [
+      {
+        name: "traffic",
+        source: "logs",
+        joins: [
+          { with: "vpns", kind: "left", on: [{ left: "ip", right: "cidr", match: "ip_in_network" }] },
+          { with: "geoip", kind: "left", on: [{ left: "ip", right: "first", right_end: "last", match: "ip_in_range" }] },
+        ],
+        calculated_fields: [{ name: "version", expression: "family(CAST(ip AS INET))" }],
+      },
+    ],
+    visuals: [
+      {
+        id: "by_vpn",
+        title: "Bytes by VPN",
+        dataset: "traffic",
+        chart: "table",
+        encodings: {},
+        dimensions: ["vpn", "country", "version"],
+        measures: [{ field: "bytes", agg: "sum", alias: "bytes" }],
+        filters: [],
+      },
+    ],
+  };
+  const path = testInfo.outputPath("traffic.dvz");
+  writeFileSync(path, JSON.stringify(report));
+  await choose(page, "Open report", [path, testInfo.outputPath("logs.csv"), testInfo.outputPath("vpns.csv"), testInfo.outputPath("geoip.csv")]);
+  const chart = page.getByRole("region", { name: "Chart" });
+  // 10.1.2.3 and 10.9.9.9 are both in 10.0.0.0/8; 8.8.8.8 is in the US range; IPv6 works too.
+  for (const text of ["VPN-A", "150", "Office", "VPN-6", "US"]) await expect(chart).toContainText(text);
+
+  const twb = await exportAs(page, "twb");
+  expect(twb.name).toMatch(/-twb\.zip$/);
+  expect(twb.bytes.includes(".traffic.csv")).toBe(true);
+});
+
 test("calculated fields from a report are listed", async ({ page }) => {
   await choose(page, "Open report", [example("sample_params.dvz"), example("sample.csv")]);
   await expect(page).toHaveTitle(/Sample sales \(parameters\) - Davilize/);
@@ -522,13 +574,16 @@ test.describe("export", () => {
     expect(csv.name).toMatch(/\.zip$/);
     expect(csv.bytes.subarray(0, 2).toString()).toBe("PK");
 
+    // The sample's SQL dataset ships as a CSV file beside the template and the workbook.
     const pbit = await exportAs(page, "pbit");
-    expect(pbit.name).toMatch(/\.pbit$/);
-    expect(pbit.bytes.includes("DataModelSchema")).toBe(true);
+    expect(pbit.name).toMatch(/-pbit\.zip$/);
+    expect(pbit.bytes.includes(".pbit")).toBe(true);
+    expect(pbit.bytes.includes(".big_orders.csv")).toBe(true);
 
     const twb = await exportAs(page, "twb");
-    expect(twb.name).toMatch(/\.twb$/);
-    expect(twb.bytes.toString("utf8")).toContain("<workbook");
+    expect(twb.name).toMatch(/-twb\.zip$/);
+    expect(twb.bytes.includes(".twb")).toBe(true);
+    expect(twb.bytes.includes(".big_orders.csv")).toBe(true);
   });
 
   test("PNG images drawn by the desktop renderer", async ({ page }) => {

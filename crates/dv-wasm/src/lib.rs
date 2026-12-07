@@ -654,6 +654,50 @@ pub fn interop_import(path: &str, out_dir: &str) -> String {
     })
 }
 
+/// The datasets an export of the report as `format` to `out` saves as CSV files (custom SQL,
+/// IP lookups), as `[{"dataset", "exclude", "path"}]`. The page writes each one's rows, less
+/// the `exclude` columns, to `path` in the store before exporting.
+#[wasm_bindgen]
+pub fn interop_snapshots(report_json: &str, format: &str, out: &str) -> String {
+    respond(|| {
+        let report: Report = parse("report", report_json)?;
+        let format = interop_format(format)?;
+        let list: Vec<Value> = dv_interop::snapshots(&report, format, std::path::Path::new(out))
+            .into_iter()
+            .map(|s| {
+                json!({
+                    "dataset": s.dataset,
+                    "exclude": s.exclude,
+                    "path": dv_interop::fsx::memfs::key(&s.path),
+                })
+            })
+            .collect();
+        Ok(json!({ "snapshots": list }))
+    })
+}
+
+/// Checks that the page has put a snapshot's CSV file in the store.
+fn snapshot_in_store(snapshot: &dv_interop::Snapshot) -> Result<(), String> {
+    let key = dv_interop::fsx::memfs::key(&snapshot.path);
+    if dv_interop::fsx::memfs::list().contains(&key) {
+        Ok(())
+    } else {
+        Err(format!("{key} was not written"))
+    }
+}
+
+/// Every file an export wrote: those under `out`, and the snapshots beside it.
+fn exported_files(out: &str, exported: &dv_interop::Exported) -> Vec<String> {
+    let mut files = files_under(out);
+    for path in &exported.files {
+        let key = dv_interop::fsx::memfs::key(path);
+        if !files.contains(&key) && dv_interop::fsx::memfs::list().contains(&key) {
+            files.push(key);
+        }
+    }
+    files
+}
+
 /// Writes a report as `format` (`twb`, `twbx`, `pbit` or `pbip`) to `out` in the store.
 /// The report's data files (its sources' paths) must be in the store for `twbx`, and for the
 /// column types of Power BI models. Returns `{"files": [...], "warnings": [...]}` where `files`
@@ -663,14 +707,19 @@ pub fn interop_export(report_json: &str, format: &str, out: &str) -> String {
     respond(|| {
         let report: Report = parse("report", report_json)?;
         let format = interop_format(format)?;
-        let exported = dv_interop::export(
+        let options = dv_interop::ExportOptions {
+            write_snapshot: Some(&snapshot_in_store),
+            ..Default::default()
+        };
+        let exported = dv_interop::export_with(
             &report,
             std::path::Path::new(""),
             format,
             std::path::Path::new(out),
+            &options,
         )
         .map_err(|e| e.to_string())?;
-        Ok(json!({ "files": files_under(out), "warnings": exported.warnings }))
+        Ok(json!({ "files": exported_files(out, &exported), "warnings": exported.warnings }))
     })
 }
 
@@ -718,6 +767,7 @@ pub fn interop_export_pbix(
         let options = dv_interop::ExportOptions {
             column_values: Some(&compute),
             dataset_columns: Some(&describe),
+            write_snapshot: Some(&snapshot_in_store),
         };
         let exported = dv_interop::export_with(
             &report,
@@ -727,7 +777,7 @@ pub fn interop_export_pbix(
             &options,
         )
         .map_err(|e| e.to_string())?;
-        Ok(json!({ "files": files_under(out), "warnings": exported.warnings }))
+        Ok(json!({ "files": exported_files(out, &exported), "warnings": exported.warnings }))
     })
 }
 

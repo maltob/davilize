@@ -609,6 +609,7 @@ fn build(
                 on: vec![JoinKey {
                     left: rel.from_column.clone(),
                     right: rel.to_column.clone(),
+                    ..Default::default()
                 }],
             });
         }
