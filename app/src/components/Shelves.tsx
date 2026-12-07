@@ -437,6 +437,16 @@ function StyleOptions({ visual, onChange }: { visual: Visual; onChange: (options
   if (chart === "map") {
     rows.push(
       <Check key="basemap" label="Show world map" checked={!options.hide_basemap} onChange={(on) => set({ hide_basemap: !on })} />,
+      <Segmented
+        key="projection"
+        label="Projection"
+        value={options.projection ?? "mercator"}
+        choices={[
+          { value: "mercator", label: "Mercator" },
+          { value: "equal_earth", label: "Equal Earth" },
+        ]}
+        onChange={(v) => set({ projection: v === "mercator" ? undefined : v })}
+      />,
     );
   }
   if (chart === "kpi") {

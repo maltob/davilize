@@ -281,3 +281,33 @@ fn rejects_files_that_are_not_workbooks() {
     std::fs::write(&file, "<html/>").unwrap();
     assert!(import(&file, dir.path(), &ImportOptions::default()).is_err());
 }
+
+#[test]
+fn a_country_map_round_trips_as_a_filled_map() {
+    let mut original = load("sample.dvz");
+    original.visuals.truncate(1);
+    let v = &mut original.visuals[0];
+    v.chart = ChartType::Map;
+    let measure = v.encodings.y.take();
+    v.encodings.color = measure;
+    let x = v
+        .encodings
+        .x
+        .clone()
+        .expect("the sample's first chart has a category");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("m.twb");
+    let exported = export(&original, &examples(), Format::Twb, &file).unwrap();
+    let xml = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        xml.contains("class='Multipolygon'"),
+        "{:?}",
+        exported.warnings
+    );
+    assert!(xml.contains("Latitude (generated)") && xml.contains("semantic-role='[State].[Name]'"));
+    let back = import(&file, &dir.path().join("o"), &ImportOptions::default()).unwrap();
+    let map = &back.report.visuals[0];
+    assert_eq!(map.chart, ChartType::Map, "{:?}", back.warnings);
+    assert_eq!(map.encodings.x.as_deref(), Some(x.as_str()));
+    assert!(map.encodings.color.is_some());
+}

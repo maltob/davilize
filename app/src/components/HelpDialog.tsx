@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 
+import { DESKTOP_URL, isWeb } from "../web/platform";
+
 export const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Ctrl+Z", action: "Undo the last change" },
   { keys: "Ctrl+Shift+Z or Ctrl+Y", action: "Redo" },
@@ -133,6 +135,27 @@ export function HelpDialog({ open, onClose }: HelpDialogProps) {
             <li>Your data stays on this computer.</li>
           </ul>
         </section>
+
+        {isWeb && (
+          <section aria-labelledby="help-desktop" className="flex flex-col gap-2">
+            <h3 id="help-desktop" className="text-sm font-semibold">
+              Needs the desktop app or the command line
+            </h3>
+            <p className="text-sm text-muted">
+              A browser cannot connect to a database server or run in the background, so these are not in the web version:
+            </p>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
+              <li>PostgreSQL sources.</li>
+              <li>Publishing a report to a folder or site, and refreshing it on a schedule.</li>
+            </ul>
+            <p className="text-sm text-muted">
+              <a href={DESKTOP_URL} target="_blank" rel="noreferrer" className="text-accent underline">
+                Get the desktop app and command line
+              </a>
+              . Reports open in both unchanged.
+            </p>
+          </section>
+        )}
       </div>
     </dialog>
   );

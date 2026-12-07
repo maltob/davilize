@@ -184,6 +184,177 @@ pub fn shape_of(text: &str, atlas: &Atlas) -> Option<Value> {
         .map(|c| c.geometry.clone())
 }
 
+static REGIONS: &str = include_str!("../assets/world/regions-50m.json");
+
+/// A state or province: Natural Earth's 1:50m admin-1 areas, which cover the United States,
+/// Canada, Australia, Brazil, China, India, Indonesia, Russia and South Africa.
+pub struct Region {
+    pub name: String,
+    /// ISO 3166-2, e.g. "US-CA".
+    pub code: String,
+    /// The short code used locally, e.g. "CA" for California.
+    pub postal: String,
+    /// ISO 3166-1 alpha-3 of the country, e.g. "USA".
+    pub country: String,
+    pub geometry: Value,
+}
+
+/// States and provinces, found by name or code.
+pub struct Regions {
+    pub regions: Vec<Region>,
+    keys: HashMap<String, Vec<usize>>,
+}
+
+/// Countries whose short codes win when a code is used in several ("WA" is Washington before
+/// Western Australia), unless the column's other values point elsewhere.
+const REGION_PRIORITY: [&str; 9] = [
+    "USA", "CAN", "AUS", "BRA", "IND", "CHN", "ZAF", "IDN", "RUS",
+];
+
+pub fn regions() -> &'static Regions {
+    static REG: OnceLock<Regions> = OnceLock::new();
+    REG.get_or_init(|| {
+        let data: Value = serde_json::from_str(REGIONS).expect("bundled regions are valid JSON");
+        let mut regions = Vec::new();
+        let mut keys: HashMap<String, Vec<usize>> = HashMap::new();
+        for r in data["regions"].as_array().into_iter().flatten() {
+            let text = |k: &str| r[k].as_str().unwrap_or_default().to_string();
+            let n = regions.len();
+            let region = Region {
+                name: text("name"),
+                code: text("code"),
+                postal: text("postal"),
+                country: text("country"),
+                geometry: r["geometry"].clone(),
+            };
+            let mut names = vec![
+                normalize(&region.name),
+                format!("code:{}", normalize(&region.code)),
+            ];
+            for alt in r["alt"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                names.push(normalize(alt));
+            }
+            if !region.postal.is_empty() {
+                names.push(format!("postal:{}", region.postal.to_ascii_lowercase()));
+            }
+            for key in names.into_iter().filter(|k| !k.is_empty()) {
+                let list = keys.entry(key).or_default();
+                if !list.contains(&n) {
+                    list.push(n);
+                }
+            }
+            regions.push(region);
+        }
+        Regions { regions, keys }
+    })
+}
+
+impl Regions {
+    /// The region a value names: a name ("California"), an ISO 3166-2 code ("US-CA") or a
+    /// short code ("CA"). When several countries use it, `country` (alpha-3) is preferred.
+    pub fn find(&self, value: &str, country: Option<&str>) -> Option<&Region> {
+        let trimmed = value.trim();
+        let candidates = if trimmed.contains('-') && trimmed.len() <= 7 {
+            self.keys.get(&format!("code:{}", normalize(trimmed)))
+        } else if (2..=3).contains(&trimmed.len())
+            && trimmed.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            self.keys
+                .get(&format!("postal:{}", trimmed.to_ascii_lowercase()))
+        } else {
+            None
+        }
+        .or_else(|| self.keys.get(&normalize(trimmed)))?;
+        let rank = |&&n: &&usize| {
+            let c = self.regions[n].country.as_str();
+            let preferred = country.is_some_and(|p| p == c);
+            let order = REGION_PRIORITY.iter().position(|&p| p == c).unwrap_or(99);
+            (!preferred, order)
+        };
+        candidates
+            .iter()
+            .min_by_key(rank)
+            .map(|&n| &self.regions[n])
+    }
+}
+
+/// What a map column's values name, decided once from all of them: GeoJSON shapes,
+/// countries, or states and provinces (whichever more of the values match, and for regions
+/// the country most of them are in).
+pub enum Places {
+    GeoJson,
+    Countries,
+    Regions { country: Option<String> },
+}
+
+impl Places {
+    pub fn of<'a>(values: impl IntoIterator<Item = &'a str>) -> Places {
+        let (mut countries, mut regions) = (0usize, 0usize);
+        let mut by_country: HashMap<String, usize> = HashMap::new();
+        for value in values.into_iter().take(2000) {
+            let value = value.trim();
+            if value.starts_with('{') {
+                return Places::GeoJson;
+            }
+            if fine().find(value).is_some() {
+                countries += 1;
+            }
+            if let Some(r) = self::regions().find(value, None) {
+                regions += 1;
+                // Codes shared by several countries do not say which country.
+                if value.len() > 3 {
+                    *by_country.entry(r.country.clone()).or_default() += 1;
+                }
+            }
+        }
+        if regions > countries {
+            let country = by_country
+                .into_iter()
+                .max_by_key(|(_, n)| *n)
+                .map(|(c, _)| c);
+            Places::Regions { country }
+        } else {
+            Places::Countries
+        }
+    }
+
+    /// What a table's column names; `index` is the column.
+    pub fn of_column(table: &crate::table::Table, index: Option<usize>) -> Places {
+        let texts: Vec<String> = table
+            .rows
+            .iter()
+            .filter_map(|row| match row.get(index?)? {
+                crate::table::Cell::Text(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        Places::of(texts.iter().map(String::as_str))
+    }
+
+    /// A value's shape, with countries drawn from `atlas`.
+    pub fn shape(&self, text: &str, atlas: &Atlas) -> Option<Value> {
+        let text = text.trim();
+        match self {
+            Places::GeoJson => serde_json::from_str(text).ok(),
+            Places::Countries => shape_of(text, atlas),
+            Places::Regions { country } => regions()
+                .find(text, country.as_deref())
+                .map(|r| r.geometry.clone()),
+        }
+    }
+
+    /// Whether values are countries or regions, whose outlying parts (French Guiana, Alaska's
+    /// islands) are left out of the view.
+    pub fn named(&self) -> bool {
+        !matches!(self, Places::GeoJson)
+    }
+}
+
 /// The longitude and latitude a map's data covers.
 #[derive(Clone, Copy, Debug)]
 pub struct Bounds {

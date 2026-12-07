@@ -3,6 +3,9 @@
 
 export const isWeb: boolean = typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window);
 
+/** Where to get the desktop app and the command line, for what a browser cannot do. */
+export const DESKTOP_URL = "https://github.com/maltob/davilize#readme";
+
 /** Export formats the web page can write. The rest need the desktop app or the CLI. */
 export const WEB_EXPORT_FORMATS = ["html", "xlsx", "csv", "png", "pdf", "twb", "twbx", "pbit", "pbip", "pbix"];
 

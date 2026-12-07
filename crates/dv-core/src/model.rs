@@ -511,6 +511,9 @@ pub struct ChartOptions {
     /// Map: no world country outlines behind the data (they are shown by default).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_basemap: bool,
+    /// Map: how the globe is flattened (default Mercator).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<Projection>,
     /// Line and area: a smooth curve instead of straight segments.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth: bool,
@@ -580,6 +583,16 @@ pub enum Stack {
     Stacked,
     Grouped,
     Percent,
+}
+
+/// A map projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Projection {
+    /// Keeps shapes and north up; areas grow towards the poles. Best for a country or region.
+    Mercator,
+    /// Keeps areas true. Best for the whole world.
+    EqualEarth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

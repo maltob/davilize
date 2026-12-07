@@ -483,26 +483,23 @@ fn map(
             unreachable!()
         };
         let text_of = |row: &Value| row.get(&x.name).and_then(Value::as_str).map(str::to_owned);
-        for row in &rows {
-            if let Some(text) = text_of(row)
-                && let Some(shape) = world::shape_of(&text, world::fine())
-            {
-                if text.trim_start().starts_with('{') {
-                    bounds.add_geojson(&shape);
-                } else {
+        let texts: Vec<String> = rows.iter().filter_map(text_of).collect();
+        let places = world::Places::of(texts.iter().map(String::as_str));
+        for text in &texts {
+            if let Some(shape) = places.shape(text, world::fine()) {
+                if places.named() {
                     bounds.add_main_part(&shape);
+                } else {
+                    bounds.add_geojson(&shape);
                 }
             }
         }
         let atlas = bounds.atlas();
-        let geojson_text = rows
-            .iter()
-            .filter_map(text_of)
-            .any(|t| t.trim_start().starts_with('{'));
+        let geojson_text = !places.named();
         let rows: Vec<Value> = rows
             .into_iter()
             .filter_map(|mut row| {
-                let shape = world::shape_of(&text_of(&row)?, atlas)?;
+                let shape = places.shape(&text_of(&row)?, atlas)?;
                 let map = row.as_object_mut()?;
                 if geojson_text {
                     map.remove(&x.name);
@@ -581,7 +578,11 @@ fn map(
     data_layer.insert("mark".into(), mark);
     data_layer.insert("encoding".into(), Value::Object(encoding));
     layers.push(Value::Object(data_layer));
-    let mut projection = json!({"type": "mercator"});
+    let kind = match visual.options.projection {
+        Some(dv_core::Projection::EqualEarth) => "equalEarth",
+        _ => "mercator",
+    };
+    let mut projection = json!({ "type": kind });
     if !bounds.is_empty() {
         projection["fit"] = bounds.padded().feature();
     }

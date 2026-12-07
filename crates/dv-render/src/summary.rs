@@ -36,7 +36,24 @@ pub fn chart_summary(rendered: &Rendered) -> String {
 /// How many places a map shows, and what colours them.
 fn map(rendered: &Rendered) -> String {
     let enc = &rendered.encodings;
-    let n = rendered.table.rows.len();
+    let table = &rendered.table;
+    let xi = enc.x.as_deref().and_then(|x| table.column_index(x));
+    // Only what the map can place: rows naming no known country or region are left out.
+    let n = if enc.y.is_some() {
+        table.rows.len()
+    } else {
+        let places = crate::world::Places::of_column(table, xi);
+        table
+            .rows
+            .iter()
+            .filter(|row| match xi.and_then(|i| row.get(i)) {
+                Some(crate::table::Cell::Text(t)) => {
+                    places.shape(t, crate::world::coarse()).is_some()
+                }
+                _ => false,
+            })
+            .count()
+    };
     let what = if enc.y.is_some() { "point" } else { "shape" };
     let mut out = format!("Map: {n} {what}{}.", if n == 1 { "" } else { "s" });
     if let Some(color) = &enc.color {

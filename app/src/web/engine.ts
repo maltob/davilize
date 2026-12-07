@@ -20,7 +20,7 @@ import type {
 } from "../types";
 import { duck, loadExtension, preloadExtension } from "./duck";
 import { family, isIdentifier, outputStem, relationBase, uniqueRelation } from "./names";
-import { assetUrl } from "./platform";
+import { DESKTOP_URL, assetUrl } from "./platform";
 import {
   baseName,
   databaseFileFor,
@@ -251,7 +251,7 @@ class WebEngine {
     if (source.kind !== "sqlite") {
       throw apiError(
         "source",
-        `The ${source.kind} source '${source.name}' needs the desktop app or the CLI: a browser cannot open a database connection.`,
+        `The ${source.kind} source '${source.name}' needs the desktop app or the command line, because a browser cannot connect to a database server. Get them from ${DESKTOP_URL}; the report opens there unchanged.`,
       );
     }
     const file = await databaseFileFor(source.connection);

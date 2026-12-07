@@ -309,6 +309,7 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
     let enc = &visual.encodings;
     let mut roles: Vec<(String, FieldRef)> = Vec::new();
     let mut used: HashSet<String> = HashSet::new();
+    let mut objects: Option<serde_json::Value> = None;
     let put = |b: &Builder<'_>,
                role: &str,
                name: &Option<String>,
@@ -478,13 +479,11 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
         ChartType::Map if enc.x.as_deref() != Some("geom") => {
             // Countries by name or code: Power BI's filled map geocodes them.
             put(b, "Category", &enc.x, &mut roles, &mut used);
-            if is_measure(&enc.color) {
-                b.warn(format!(
-                    "map '{}': set the colour scale for {} under Fill colors in Power BI",
-                    visual.id,
-                    enc.color.as_deref().unwrap_or_default()
-                ));
+            if let Some(colour) = enc.color.as_deref().filter(|_| is_measure(&enc.color)) {
+                // A filled map has no colour well: the measure is a tooltip, and the colour
+                // scale is a gradient fill rule on it, as Power BI saves conditional formatting.
                 put(b, "Tooltips", &enc.color, &mut roles, &mut used);
+                objects = Some(gradient_fill(&field(b, colour)));
             } else {
                 put(b, "Series", &enc.color, &mut roles, &mut used);
             }
@@ -590,6 +589,35 @@ fn visual_spec(b: &mut Builder<'_>, visual: &Visual) -> Option<VisualSpec> {
         height: 300.0,
         filters,
         sort,
+        objects,
+    })
+}
+
+/// Viridis' ends and middle, as Davilize colours a map by a measure. The middle keeps Power
+/// BI's fade from going through brown between purple and yellow.
+const GRADIENT_MIN: &str = "#440154";
+const GRADIENT_MID: &str = "#21918c";
+const GRADIENT_MAX: &str = "#fde725";
+
+/// Fill colours by a measure on a three-colour scale, for every data point: the `dataPoint`
+/// object Power BI writes for Fill colors > fx > Gradient with a middle colour.
+fn gradient_fill(measure: &FieldRef) -> serde_json::Value {
+    let literal = |text: &str| serde_json::json!({ "Literal": { "Value": format!("'{text}'") } });
+    serde_json::json!({
+        "dataPoint": [{
+            "properties": {
+                "fill": { "solid": { "color": { "expr": { "FillRule": {
+                    "Input": crate::powerbi::layout::field_json(measure),
+                    "FillRule": { "linearGradient3": {
+                        "min": { "color": literal(GRADIENT_MIN) },
+                        "mid": { "color": literal(GRADIENT_MID) },
+                        "max": { "color": literal(GRADIENT_MAX) },
+                        "nullColoringStrategy": { "strategy": literal("noColor") },
+                    } },
+                } } } } },
+            },
+            "selector": { "data": [{ "dataViewWildcard": { "matchingOption": 1 } }] },
+        }]
     })
 }
 

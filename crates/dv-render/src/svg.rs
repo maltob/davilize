@@ -991,6 +991,22 @@ fn geojson_parts(geometry: &Value, out: &mut Vec<(MapKind, Vec<(f64, f64)>)>) {
     }
 }
 
+/// The Equal Earth projection (Šavrič, Patterson and Jenny, 2018), in radians-sized units, as
+/// d3-geo's geoEqualEarth draws it before scaling.
+fn equal_earth_xy(lon: f64, lat: f64) -> (f64, f64) {
+    const A1: f64 = 1.340264;
+    const A2: f64 = -0.081106;
+    const A3: f64 = 0.000893;
+    const A4: f64 = 0.003796;
+    let m = 3f64.sqrt() / 2.0;
+    let (lambda, phi) = (lon.to_radians(), lat.to_radians());
+    let theta = (m * phi.sin()).asin();
+    let (t2, t6) = (theta * theta, theta.powi(6));
+    let x = lambda * theta.cos() / (m * (A1 + 3.0 * A2 * t2 + t6 * (7.0 * A3 + 9.0 * A4 * t2)));
+    let y = theta * (A1 + A2 * t2 + t6 * (A3 + A4 * t2));
+    (x, y)
+}
+
 /// Web Mercator's vertical coordinate for a latitude (clamped short of the poles).
 fn mercator_y(lat: f64) -> f64 {
     let lat = lat.clamp(-85.0, 85.0).to_radians();
@@ -1018,9 +1034,10 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
         .is_some_and(|c| c.kind == Kind::Quantitative);
     // Rows a map can place: a shape or a known country, or a longitude and latitude. Others
     // are left out of the colour scale too, as the interactive chart leaves them out.
+    let places = world::Places::of_column(table, xi);
     let placeable = |r: &&Vec<Cell>| {
         if x.kind == Kind::Nominal {
-            world::shape_of(&label(get(r, xi)), world::coarse()).is_some()
+            places.shape(&label(get(r, xi)), world::coarse()).is_some()
         } else {
             true
         }
@@ -1066,11 +1083,11 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
     for row in &table.rows {
         if x.kind == Kind::Nominal {
             let text = label(get(row, xi));
-            if let Some(shape) = world::shape_of(&text, world::fine()) {
-                if text.trim_start().starts_with('{') {
-                    bounds.add_geojson(&shape);
-                } else {
+            if let Some(shape) = places.shape(&text, world::fine()) {
+                if places.named() {
                     bounds.add_main_part(&shape);
+                } else {
+                    bounds.add_geojson(&shape);
                 }
             }
         } else if let (Some(lon), Some(lat)) = (number(get(row, xi)), number(get(row, yi))) {
@@ -1082,7 +1099,7 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
     for row in &table.rows {
         let fill = colour_of(row, &mut categories);
         if x.kind == Kind::Nominal {
-            let Some(geometry) = world::shape_of(&label(get(row, xi)), atlas) else {
+            let Some(geometry) = places.shape(&label(get(row, xi)), atlas) else {
                 continue;
             };
             let mut parts = Vec::new();
@@ -1121,12 +1138,32 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
         }
     }
 
-    // Fit the padded bounds into the plot, keeping the map's proportions. Mercator keeps
-    // longitude and latitude lines straight, so the corners are enough.
-    let projected = |(lon, lat): (f64, f64)| (lon.to_radians(), mercator_y(lat));
+    // Fit the padded bounds into the plot, keeping the map's proportions: the bounds' edges,
+    // projected, give the extent (Equal Earth bends lines of longitude).
+    let equal_earth = rendered.options.projection == Some(dv_core::Projection::EqualEarth);
+    let projected = move |(lon, lat): (f64, f64)| {
+        if equal_earth {
+            equal_earth_xy(lon, lat)
+        } else {
+            (lon.to_radians(), mercator_y(lat))
+        }
+    };
     let view = bounds.padded();
-    let (x0, y0) = projected((view.west, view.south));
-    let (x1, y1) = projected((view.east, view.north));
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for point in view.feature()["geometry"]["coordinates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let (px, py) = projected((
+            point[0].as_f64().unwrap_or(0.0),
+            point[1].as_f64().unwrap_or(0.0),
+        ));
+        x0 = x0.min(px);
+        x1 = x1.max(px);
+        y0 = y0.min(py);
+        y1 = y1.max(py);
+    }
     let legend = ci.is_some();
     let (left, top) = (24.0, TOP);
     let (width, height) = (

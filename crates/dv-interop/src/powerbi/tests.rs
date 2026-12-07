@@ -509,12 +509,55 @@ fn a_country_map_becomes_a_filled_map_and_a_geo_file_map_a_table() {
     let mut report = load("sample.dvz");
     report.visuals.truncate(1);
     report.visuals[0].chart = ChartType::Map;
+    // Coloured by the measure, as a country map is.
+    let measure = report.visuals[0].encodings.y.take();
+    report.visuals[0].encodings.color = measure;
     let dir = tempfile::tempdir().unwrap();
     let exported = export(&report, &examples(), Format::Pbip, &dir.path().join("p")).unwrap();
-    assert!(text_under(dir.path()).contains("filledMap"));
+    let text = text_under(dir.path());
+    assert!(text.contains("filledMap"));
+    // The colour scale is written as Power BI saves Fill colors > fx > Gradient.
     assert!(
-        exported.warnings.iter().any(|w| w.contains("Fill colors"))
-            || report.visuals[0].encodings.color.is_none()
+        text.contains("linearGradient3")
+            && text.contains("#440154")
+            && text.contains("#21918c")
+            && text.contains("dataViewWildcard")
+    );
+    assert!(
+        !exported.warnings.iter().any(|w| w.contains("Fill colors")),
+        "{:?}",
+        exported.warnings
+    );
+    // The template (.pbit) carries it too; its layout is UTF-16LE.
+    let pbit = dir.path().join("m.pbit");
+    export(&report, &examples(), Format::Pbit, &pbit).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&pbit).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut zip.by_name("Report/Layout").unwrap(), &mut bytes).unwrap();
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    assert!(String::from_utf16_lossy(&units).contains("linearGradient3"));
+    // And back: the filled map imports as a map of the same places.
+    let back = import(
+        &dir.path().join("p"),
+        &dir.path().join("back"),
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let map = back
+        .report
+        .visuals
+        .iter()
+        .find(|v| v.chart == ChartType::Map)
+        .expect("a map visual");
+    assert_eq!(map.encodings.x, report.visuals[0].encodings.x);
+    assert!(
+        map.encodings.color.is_some(),
+        "the coloured measure comes back"
     );
 
     report.visuals[0].encodings.x = Some("geom".into());

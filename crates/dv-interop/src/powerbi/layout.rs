@@ -341,6 +341,9 @@ pub(crate) fn visual_to_pbir(spec: &VisualSpec, z: u32) -> Value {
     if let Some(title) = &spec.title {
         visual["visualContainerObjects"] = title_object(title);
     }
+    if let Some(objects) = &spec.objects {
+        visual["objects"] = objects.clone();
+    }
     let mut out = json!({
         "$schema": VISUAL_SCHEMA,
         "name": spec.name,
@@ -428,6 +431,7 @@ pub(crate) fn visual_from_pbir(root: &Value, warnings: &mut Vec<String>) -> Opti
         name: root.get("name")?.as_str()?.to_string(),
         visual_type,
         title: visual.get("visualContainerObjects").and_then(title_from),
+        objects: visual.get("objects").cloned(),
         roles,
         x: num("x"),
         y: num("y"),
@@ -500,6 +504,9 @@ pub(crate) fn visual_to_legacy(spec: &VisualSpec, z: u32) -> Value {
     });
     if let Some(title) = &spec.title {
         single["vcObjects"] = title_object(title);
+    }
+    if let Some(objects) = &spec.objects {
+        single["objects"] = objects.clone();
     }
     let position = json!({
         "x": spec.x, "y": spec.y, "z": z, "width": spec.width, "height": spec.height,
@@ -604,6 +611,7 @@ pub(crate) fn visual_from_legacy(
             .map_or_else(|| format!("visual{}", num("z")), str::to_string),
         visual_type,
         title: single.get("vcObjects").and_then(title_from),
+        objects: single.get("objects").cloned(),
         roles,
         x: num("x"),
         y: num("y"),

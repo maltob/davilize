@@ -118,6 +118,9 @@ in the Power BI engine and returns the same figures as the native writer.
 | Parameter | parameter | not exported; defaults replace it in filters |
 | Bar, line, scatter, table | same marks | clustered column/bar, line, scatter, table |
 | Heatmap | square mark | matrix (add conditional formatting) |
+| Map of countries or states | Map mark, generated latitude and longitude, place on Detail with a geographic role (Country, or State for a field named like state, province or region) | filled map (a measure on Color becomes a tooltip with a viridis gradient fill rule with a middle colour, as Fill colors > fx > Gradient saves it) |
+| Map of points | longitude and latitude with geographic roles | map |
+| Map of geo-file shapes | circles, with a warning | table, with a warning |
 | Filters, sort | filters, sort | filters, sort |
 | Dashboard | dashboard (zones) | page |
 
@@ -140,7 +143,8 @@ allowlist and dropped if refused.
 - Custom SQL datasets in a workbook or Power BI template (a `.pbix` stores a snapshot),
   row limits, `is_null`-style edge filters in some forms, and
   measure aliases (the output name becomes `<agg>_<field>`).
-- Chart types Davilize lacks (pie, area, map, dual axis, combo): imported as the nearest
-  chart, with a warning.
+- Chart types Davilize lacks (dual axis, funnel and others): imported as the nearest
+  chart, with a warning. Power BI map, filled map, shape map and Azure map visuals, and
+  Tableau maps, import as maps.
 - Formatting, colors, hierarchies, quick table calculations and LOD expressions.
 - Data paths are absolute in exported files; move the data and the path breaks.

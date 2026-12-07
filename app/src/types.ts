@@ -29,6 +29,8 @@ export interface ChartOptions {
   hide_points?: boolean;
   /** Map: no world country outlines behind the data. */
   hide_basemap?: boolean;
+  /** Map: Mercator (default) keeps shapes, Equal Earth keeps areas (best for the world). */
+  projection?: "mercator" | "equal_earth";
   /** Line and area: a smooth curve. */
   smooth?: boolean;
   /** Pie: a ring. */

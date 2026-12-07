@@ -956,8 +956,13 @@ fn import_worksheet(
             ));
         }
     }
-    let cols = take(cols_text, &mut b);
-    let rows = take(rows_text, &mut b);
+    // Tableau's generated longitude and latitude on the shelves: a map of the place on Detail.
+    let generated_map = cols_text.contains("(generated)") && rows_text.contains("(generated)");
+    let (cols, rows) = if generated_map {
+        (Vec::new(), Vec::new())
+    } else {
+        (take(cols_text, &mut b), take(rows_text, &mut b))
+    };
     let cols_have_measure = cols
         .iter()
         .any(|c| b.measures.iter().any(|m| &m.output_name() == c));
@@ -994,8 +999,15 @@ fn import_worksheet(
         }
     }
 
+    // Fields marked with Tableau's longitude role: a map of points.
+    let geo_points = view.descendants().any(|n| {
+        n.attribute("semantic-role")
+            .is_some_and(|r| r.contains("[Geographical].[Longitude]"))
+    });
     let has_measure = !b.measures.is_empty();
     let chart = match mark.as_str() {
+        _ if generated_map || mark == "multipolygon" => ChartType::Map,
+        _ if geo_points && !cols.is_empty() && !rows.is_empty() => ChartType::Map,
         "bar" | "gantt bar" => ChartType::Bar,
         "line" => ChartType::Line,
         "circle" | "shape" | "cross" => ChartType::Scatter,
@@ -1060,6 +1072,7 @@ fn import_worksheet(
             encodings.x = encodings.color.take();
             encodings.y = encodings.size.take();
         }
+        ChartType::Map if generated_map => encodings.x = b.dims.first().cloned(),
         _ => {
             encodings.x = cols.first().cloned();
             encodings.y = rows.first().cloned();

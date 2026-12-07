@@ -2,6 +2,18 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
+## 0.4.2 (2026-12-06)
+
+### Added
+- State and province maps for the United States, Canada, Australia, Brazil, China, India, Indonesia, Russia and South Africa, by name or code (Natural Earth admin-1, public domain, bundled). Each map column is read as countries or regions, whichever more of its values name.
+- Map projection option: Mercator or Equal Earth.
+- Power BI map, filled map, shape map and Azure map visuals import as maps; Tableau maps export with geographic roles (a filled map for places, points with longitude and latitude) and import back.
+- Power BI export colours a country map by its measure with the same viridis scale as Davilize (a three-colour gradient fill rule), as Power BI saves conditional formatting, instead of a warning to set it by hand.
+- The web version's Help lists what needs the desktop app or the command line, with a link, and a PostgreSQL source says where to get them.
+
+### Fixed
+- A map's text summary in exports counts only the places drawn, as the app does.
+
 ## 0.4.1 (2026-12-06)
 
 ### Added

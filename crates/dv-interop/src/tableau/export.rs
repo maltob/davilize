@@ -508,7 +508,47 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
         )),
         _ => {}
     }
-    let (cols, rows): (Vec<Entry>, Vec<Entry>) = if table_chart {
+    // Maps: places by name sit on Detail, with Tableau's generated longitude and latitude on
+    // the shelves and the Map (filled) mark; points use their own longitude and latitude,
+    // marked with geographic roles so Tableau draws them on a map.
+    let map_places = visual.chart == ChartType::Map && visual.encodings.y.is_none();
+    let mut semantic: HashMap<String, &'static str> = HashMap::new();
+    if visual.chart == ChartType::Map {
+        if let Some(x) = &visual.encodings.x {
+            if map_places {
+                let lower = x.to_ascii_lowercase();
+                let role = if ["state", "province", "region"]
+                    .iter()
+                    .any(|w| lower.contains(w))
+                {
+                    "[State].[Name]"
+                } else {
+                    "[Country].[Name]"
+                };
+                semantic.insert(x.clone(), role);
+            } else {
+                semantic.insert(x.clone(), "[Geographical].[Longitude]");
+            }
+        }
+        if let Some(y) = &visual.encodings.y {
+            semantic.insert(y.clone(), "[Geographical].[Latitude]");
+        }
+        if visual.encodings.x.as_deref() == Some("geom") {
+            warnings.push(format!(
+                "map '{}' draws shapes from a geo file; connect Tableau to that file to draw them",
+                visual.title
+            ));
+        }
+    }
+    let generated = |axis: &str| Entry {
+        instance: format!("avg:{axis} (generated):qk"),
+        column: format!("{axis} (generated)"),
+        derivation: "Avg",
+        measure: true,
+    };
+    let (cols, rows): (Vec<Entry>, Vec<Entry>) = if map_places {
+        (vec![generated("Longitude")], vec![generated("Latitude")])
+    } else if table_chart {
         (
             Vec::new(),
             visual.dimensions.iter().map(|d| dim_entry(d)).collect(),
@@ -606,13 +646,8 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
         ChartType::Scatter => "Circle",
         ChartType::Table | ChartType::Kpi => "Text",
         ChartType::Heatmap => "Square",
-        ChartType::Map => {
-            warnings.push(format!(
-                "map '{}' was exported as circles; in Tableau, set its fields' geographic roles to draw a map",
-                visual.title
-            ));
-            "Circle"
-        }
+        ChartType::Map if map_places => "Multipolygon",
+        ChartType::Map => "Circle",
     };
 
     let shelf = |entries: &[Entry]| -> String {
@@ -665,6 +700,15 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
         }
     }
 
+    // A place named on Detail must be there even when it is not among the dimensions.
+    if map_places
+        && let Some(x) = &visual.encodings.x
+        && !visual.dimensions.contains(x)
+    {
+        let e = dim_entry(x);
+        channels.push_str(&format!("<lod column='{}' />", xml_escape(&reference(&e))));
+        add_dep(&e, &mut deps);
+    }
     let mut dep_xml = String::new();
     for e in &deps {
         let (datatype, role, ty) = if e.measure {
@@ -672,8 +716,12 @@ fn worksheet_xml(visual: &Visual, sheet: &str, ds: &ExDs, warnings: &mut Vec<Str
         } else {
             ("string", "dimension", "nominal")
         };
+        let semantic_role = semantic
+            .get(&e.column)
+            .map(|r| format!(" semantic-role='{r}'"))
+            .unwrap_or_default();
         dep_xml.push_str(&format!(
-            "<column datatype='{datatype}' name='[{c}]' role='{role}' type='{ty}' /><column-instance column='[{c}]' derivation='{d}' name='[{i}]' pivot='key' type='{ty}' />",
+            "<column datatype='{datatype}' name='[{c}]' role='{role}'{semantic_role} type='{ty}' /><column-instance column='[{c}]' derivation='{d}' name='[{i}]' pivot='key' type='{ty}' />",
             c = xml_escape(&e.column),
             d = e.derivation,
             i = xml_escape(&e.instance)

@@ -351,6 +351,54 @@ test("countries by name or code colour a world map, which can be turned off", as
   await expect(chart.locator("[aria-roledescription=geoshape]")).toHaveCount(3);
 });
 
+test("a PostgreSQL source says it needs the desktop app, and Help lists what does", async ({ page }, testInfo) => {
+  const report = {
+    version: 1,
+    name: "Warehouse",
+    sources: [{ name: "warehouse", type: "database", kind: "postgres", connection: "warehouse-prod" }],
+    datasets: [{ name: "orders", source: "warehouse", sql: "SELECT 1 AS n" }],
+    visuals: [],
+  };
+  const file = testInfo.outputPath("warehouse.dvz");
+  writeFileSync(file, JSON.stringify(report));
+  await choose(page, "Open report", [file]);
+  await expect(page.getByRole("alert").filter({ hasText: "connect to a database server" })).toContainText("github.com/maltob/davilize");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Help and keyboard shortcuts" }).first().click();
+  await expect(page.getByRole("heading", { name: "Needs the desktop app or the command line" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Get the desktop app and command line" })).toHaveAttribute("href", /github.com\/maltob\/davilize/);
+});
+
+test("US states by code draw on a map, in an Equal Earth projection when chosen", async ({ page }, testInfo) => {
+  writeFileSync(testInfo.outputPath("by_state.csv"), "state,revenue\nCA,10\nNV,20\nOregon,30\n");
+  const report = {
+    version: 1,
+    name: "States",
+    sources: [{ name: "by_state", type: "file", path: "by_state.csv", format: "csv" }],
+    datasets: [{ name: "states", source: "by_state" }],
+    visuals: [
+      {
+        id: "west",
+        title: "Revenue by state",
+        dataset: "states",
+        chart: "map",
+        encodings: { x: "state", color: "total_revenue" },
+        dimensions: ["state"],
+        measures: [{ field: "revenue", agg: "sum", alias: "total_revenue" }],
+        filters: [],
+      },
+    ],
+  };
+  const file = testInfo.outputPath("states.dvz");
+  writeFileSync(file, JSON.stringify(report));
+  await choose(page, "Open report", [file, testInfo.outputPath("by_state.csv")]);
+  const chart = page.getByRole("img", { name: /^Map: 3 shapes/ });
+  await expect(chart.locator("[aria-roledescription=geoshape]")).toHaveCount(3, { timeout: 30_000 });
+  await page.getByRole("radio", { name: "Equal Earth" }).click();
+  await expect(chart.locator("[aria-roledescription=geoshape]")).toHaveCount(3);
+  await expect(chart.locator("[aria-roledescription=geoshape]").first()).not.toHaveAttribute("d", /NaN/);
+});
+
 const TICKETS = [
   "id,title,body",
   "1,Printer jam,Paper stuck again",

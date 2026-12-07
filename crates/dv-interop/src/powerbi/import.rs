@@ -655,6 +655,7 @@ enum Kind {
     Treemap,
     Waterfall,
     Scatter,
+    Map,
     Table,
     Matrix,
 }
@@ -709,6 +710,7 @@ fn visual_kind(visual_type: &str, title: &str, warnings: &mut Vec<String>) -> Op
             }
         }
         "scatterChart" => Kind::Scatter,
+        "map" | "filledMap" | "shapeMap" | "azureMap" => Kind::Map,
         "tableEx" | "table" => Kind::Table,
         "pivotTable" => Kind::Matrix,
         other => {
@@ -920,6 +922,21 @@ fn import_visual(
             enc.color = first(&mut b, &["Series"]);
             first(&mut b, &["Category"]);
             ChartType::Scatter
+        }
+        Kind::Map => {
+            // Points at a longitude and latitude, or places (countries, states) by name.
+            let lon = first(&mut b, &["Longitude", "X"]);
+            let lat = first(&mut b, &["Latitude", "Y"]);
+            if lon.is_some() && lat.is_some() {
+                enc.x = lon;
+                enc.y = lat;
+            } else {
+                enc.x = first(&mut b, &["Category", "Location"]);
+            }
+            enc.size = first(&mut b, &["Size"]);
+            enc.color = first(&mut b, &["Series", "Legend"])
+                .or_else(|| first(&mut b, &["Gradient", "Tooltips"]));
+            ChartType::Map
         }
         Kind::Table => {
             first(&mut b, &["Values"]);

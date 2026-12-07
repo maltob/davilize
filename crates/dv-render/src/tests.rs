@@ -1386,3 +1386,79 @@ fn svg_country_maps_draw_the_basemap_and_colour_the_countries() {
     let first = svg::render(&rendered).unwrap();
     assert!(raster::png(&first).is_ok());
 }
+
+#[test]
+fn map_summaries_count_only_the_places_drawn() {
+    let rendered = prepare(&countries_visual(), &[countries_data()]).unwrap();
+    // France, DEU and es; "Atlantis" names no country.
+    assert!(crate::summary::chart_summary(&rendered).starts_with("Map: 3 shapes"));
+}
+
+#[test]
+fn regions_are_found_by_name_and_code_and_the_column_decides() {
+    use crate::world::{Places, regions};
+    let r = regions();
+    assert_eq!(r.find("California", None).unwrap().code, "US-CA");
+    assert_eq!(r.find("US-TX", None).unwrap().name, "Texas");
+    // "WA" is Washington unless the column is Australian.
+    assert_eq!(r.find("WA", None).unwrap().country, "USA");
+    assert_eq!(r.find("WA", Some("AUS")).unwrap().name, "Western Australia");
+    assert_eq!(r.find("Ontario", None).unwrap().country, "CAN");
+
+    let states = Places::of(["CA", "TX", "Georgia", "New York"]);
+    assert!(matches!(states, Places::Regions { .. }));
+    let countries = Places::of(["Georgia", "France", "Spain"]);
+    assert!(matches!(countries, Places::Countries));
+    let australian = Places::of(["Victoria", "Queensland", "New South Wales", "WA"]);
+    let Places::Regions { country } = &australian else {
+        panic!("regions expected")
+    };
+    assert_eq!(country.as_deref(), Some("AUS"));
+    assert!(australian.shape("WA", crate::world::coarse()).is_some());
+}
+
+#[test]
+fn state_maps_draw_the_named_states() {
+    let data = batch(vec![
+        (
+            "state",
+            Arc::new(StringArray::from(vec!["CA", "NV", "Oregon"])) as ArrayRef,
+        ),
+        (
+            "total",
+            Arc::new(Float64Array::from(vec![1.0, 2.0, 3.0])) as ArrayRef,
+        ),
+    ]);
+    let e = Encodings {
+        x: Some("state".into()),
+        y: None,
+        color: Some("total".into()),
+        size: None,
+    };
+    let rendered = prepare(&visual("s", ChartType::Map, e), &[data]).unwrap();
+    assert_eq!(
+        rendered.spec["layer"][1]["data"]["values"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    let fit = rendered.spec["projection"]["fit"]["geometry"]["coordinates"].to_string();
+    // Fitted to the US West, not the world.
+    assert!(!fit.contains("-180"), "{fit}");
+    let text = svg::render(&rendered).unwrap();
+    assert!(text.contains("fill=\"#440154\"") && text.contains("fill=\"#fde725\""));
+}
+
+#[test]
+fn maps_can_use_the_equal_earth_projection() {
+    let mut v = countries_visual();
+    v.options.projection = Some(dv_core::Projection::EqualEarth);
+    let rendered = prepare(&v, &[countries_data()]).unwrap();
+    assert_eq!(rendered.spec["projection"]["type"], "equalEarth");
+    let text = svg::render(&rendered).unwrap();
+    assert!(text.contains("fill=\"#440154\"") && !text.contains("NaN"));
+    let back: dv_core::ChartOptions =
+        serde_json::from_value(json!({"projection": "equal_earth"})).unwrap();
+    assert_eq!(back.projection, Some(dv_core::Projection::EqualEarth));
+}

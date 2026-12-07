@@ -110,6 +110,8 @@ pub(crate) struct VisualSpec {
     pub filters: Vec<FilterSpec>,
     /// Sort field and whether it is descending.
     pub sort: Option<(FieldRef, bool)>,
+    /// Formatting written as the visual's `objects` (e.g. a filled map's colour scale).
+    pub objects: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
