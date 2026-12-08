@@ -176,7 +176,8 @@ pub struct ExportOptions<'a> {
 }
 
 /// A dataset exported as a CSV file of its rows, written next to the export: Power BI and
-/// Tableau cannot run a custom SQL query or an IP lookup (an address in a network or range).
+/// Tableau cannot run a custom SQL query or an IP lookup (an address in a network or range),
+/// and reports hold no connection details for database and web sources.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub dataset: String,
@@ -187,7 +188,7 @@ pub struct Snapshot {
 }
 
 /// The datasets of `report` that an export as `format` to `out` writes as CSV snapshots:
-/// those joined by IP lookups, and (except in a `.pbix`, which holds query results itself)
+/// those joined by IP lookups, those reading a database or web source, and (except in a `.pbix`, which holds query results itself)
 /// those defined by SQL. Files are named `<export name>.<dataset>.csv`, beside the export
 /// (inside a Power BI Project folder).
 pub fn snapshots(report: &Report, format: Format, out: &Path) -> Vec<Snapshot> {
@@ -208,6 +209,7 @@ pub fn snapshots(report: &Report, format: Format, out: &Path) -> Vec<Snapshot> {
                 .flat_map(|j| &j.on)
                 .any(|k| !k.matches.is_equal())
                 || (d.sql.is_some() && format != Format::Pbix)
+                || remote_source(report, d).is_some()
         })
         .map(|d| {
             let path = dir.join(format!("{stem}.{}.csv", d.name));
@@ -222,6 +224,19 @@ pub fn snapshots(report: &Report, format: Format, out: &Path) -> Vec<Snapshot> {
         .collect()
 }
 
+/// The kind of the first source of `dataset` (its own or one it joins) that is not a
+/// file: a database or web source, which an export cannot connect to.
+fn remote_source<'r>(
+    report: &'r Report,
+    dataset: &dv_core::Dataset,
+) -> Option<&'r dv_core::SourceKind> {
+    std::iter::once(&dataset.source)
+        .chain(dataset.joins.iter().map(|j| &j.with))
+        .filter_map(|name| report.sources.iter().find(|s| &s.name == name))
+        .map(|s| &s.kind)
+        .find(|k| !matches!(k, dv_core::SourceKind::File { .. }))
+}
+
 /// `report` with each snapshot's dataset read from its CSV file instead of rebuilt from
 /// joins or SQL, plus a warning for each.
 fn with_snapshots(
@@ -229,6 +244,7 @@ fn with_snapshots(
     snapshots: &[Snapshot],
     format: Format,
 ) -> (Report, Vec<String>) {
+    let original = report;
     let mut report = report.clone();
     let mut warnings = Vec::new();
     let tool = match format {
@@ -254,10 +270,11 @@ fn with_snapshots(
             .iter_mut()
             .find(|d| d.name == snapshot.dataset)
         {
-            let why = if dataset.sql.is_some() {
-                "a SQL query"
-            } else {
-                "an IP lookup"
+            let why = match remote_source(original, dataset) {
+                Some(dv_core::SourceKind::Web { .. }) => "a web source",
+                Some(_) => "a database",
+                None if dataset.sql.is_some() => "a SQL query",
+                None => "an IP lookup",
             };
             dataset.source = name;
             dataset.sql = None;

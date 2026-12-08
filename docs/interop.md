@@ -139,20 +139,22 @@ allowlist and dropped if refused.
 ## Datasets saved as CSV files
 
 Power BI and Tableau cannot run a dataset's custom SQL or its IP lookups (an address in a
-CIDR network or a range, see [reports](reports.md#ip-lookups)). When exporting a `.twb`,
+CIDR network or a range, see [reports](reports.md#ip-lookups)), and reports hold no
+connection details for database and web sources. When exporting a `.twb`,
 `.twbx`, `.pbit` or `.pbip`, the CLI, the app and the web version run such datasets in the
 engine and save their rows as `<export name>.<dataset>.csv` beside the export (inside the
 project folder for `.pbip`; packed inside a `.twbx`). The exported file reads that CSV
 instead, with a warning naming it. Calculated fields are left out of the CSV and exported
 as usual. A `.pbix` already stores SQL datasets as a snapshot, so only IP lookups are saved
-this way for it. The rows are a snapshot: export again to refresh them.
+this way for it, along with datasets over database and web sources. The rows are a snapshot: export again to refresh them.
 
 Library users pass `ExportOptions::write_snapshot`; `dv_interop::snapshots` lists the files
 it will be asked for. Without it the export goes ahead as before, with a warning.
 
 ## What does not convert
 
-- Sources other than CSV when exporting (databases, Parquet, JSON, Arrow). Databases
+- Sources other than CSV when exporting (Parquet, JSON, Arrow); datasets over databases
+  and web sources become CSV snapshots (see above). Databases
   and extracts (`.hyper`) are skipped when importing.
 - Custom SQL datasets and IP lookups as live queries: they are exported as CSV snapshots
   (see above). Row limits, `is_null`-style edge filters in some forms, and

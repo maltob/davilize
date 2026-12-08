@@ -135,3 +135,36 @@ fn without_a_writer_the_export_is_unchanged() {
     dv_interop::export(&report, &examples(), Format::Twb, &out).unwrap();
     assert!(!dir.path().join("plain.lookup.csv").exists());
 }
+
+#[test]
+fn datasets_over_web_and_database_sources_are_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut report = report(&dir.path().join("networks.csv"));
+    let api: Source = serde_json::from_value(serde_json::json!({
+        "name": "api", "type": "web", "url": "https://example.com/rows.json"
+    }))
+    .unwrap();
+    report.sources.push(api);
+    report.sources.push(Source {
+        name: "warehouse".into(),
+        kind: SourceKind::Database {
+            kind: dv_core::DbKind::Mysql,
+            connection: "warehouse".into(),
+        },
+    });
+    for (name, source) in [("people", "api"), ("stock", "warehouse")] {
+        report.datasets.push(Dataset {
+            name: name.into(),
+            source: source.into(),
+            sql: None,
+            joins: vec![],
+            calculated_fields: vec![],
+        });
+    }
+    let out = dir.path().join("out.pbix");
+    let names: Vec<_> = snapshots(&report, Format::Pbix, &out)
+        .into_iter()
+        .map(|s| s.dataset)
+        .collect();
+    assert_eq!(names, ["lookup", "people", "stock"]);
+}

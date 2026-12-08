@@ -2,6 +2,11 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
+## 0.5.1 (2026-12-07)
+
+### Changed
+- Tableau and Power BI export also save datasets over database and web sources as CSV snapshots beside the export, instead of leaving them out.
+
 ## 0.5.0 (2026-12-07)
 
 ### Added
