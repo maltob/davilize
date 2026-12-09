@@ -2,7 +2,7 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
-## Unreleased
+## 0.5.2 (2026-12-08)
 
 ### Added
 - Live database connections in Tableau and Power BI export (`davilize export --live`, and "live database" entries in the app's Export menu): datasets over Postgres and MySQL/MariaDB stay connected to the server instead of being saved as CSV files. The server, port, database and user are written; the password never is.
