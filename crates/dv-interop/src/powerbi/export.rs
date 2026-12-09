@@ -52,6 +52,8 @@ struct Builder<'a> {
     /// Describes a dataset that cannot be flattened to a CSV file, so it can be
     /// exported as a snapshot of its rows.
     snapshot: Option<crate::DatasetColumns<'a>>,
+    /// Stand-in sources of datasets kept live (see [`crate::live::plan`]).
+    live: &'a crate::live::LiveTables,
 }
 
 impl Builder<'_> {
@@ -60,7 +62,27 @@ impl Builder<'_> {
     }
 
     /// Loads a CSV source as table columns and a query.
-    fn csv_source(&mut self, source: &str) -> Option<(Vec<ModelColumn>, Vec<String>, String)> {
+    fn csv_source(
+        &mut self,
+        source: &str,
+    ) -> Option<(Vec<ModelColumn>, Vec<String>, Option<String>)> {
+        if let Some(table) = self.live.get(source) {
+            if table.columns.is_empty() {
+                self.warn(format!(
+                    "the columns of '{source}' are not known; refresh the table in Power BI Desktop to load them"
+                ));
+            }
+            let columns = table
+                .columns
+                .iter()
+                .map(|(name, data_type)| ModelColumn {
+                    name: name.clone(),
+                    data_type: data_type.clone(),
+                    expression: None,
+                })
+                .collect();
+            return Some((columns, live_query(table), None));
+        }
         let src = self.report.sources.iter().find(|s| s.name == source)?;
         let SourceKind::File { path, format } = &src.kind else {
             self.warn(format!(
@@ -89,7 +111,7 @@ impl Builder<'_> {
         };
         let shown = strip_verbatim(&absolute);
         let query = csv_query(&shown, &columns);
-        Some((columns, query, shown))
+        Some((columns, query, Some(shown)))
     }
 
     fn add_dataset(&mut self, dataset: &Dataset) {
@@ -154,7 +176,7 @@ impl Builder<'_> {
         self.model.tables.push(ModelTable {
             name: table_name.clone(),
             columns,
-            csv_path: Some(csv),
+            csv_path: csv,
             ..ModelTable::default()
         });
         self.queries.push((table_name.clone(), query));
@@ -175,7 +197,13 @@ impl Builder<'_> {
                 }
                 None => join.with.clone(),
             };
-            let target = match self.source_tables.get(&with) {
+            // A live query already exported as the joined dataset's own table is reused.
+            let reused = self
+                .live
+                .contains_key(&with)
+                .then(|| self.dataset_tables.get(&join.with).cloned())
+                .flatten();
+            let target = match reused.as_ref().or_else(|| self.source_tables.get(&with)) {
                 Some(t) => t.clone(),
                 None => {
                     let Some((cols, query, csv)) = self.csv_source(&with) else {
@@ -185,7 +213,7 @@ impl Builder<'_> {
                     self.model.tables.push(ModelTable {
                         name: name.clone(),
                         columns: cols,
-                        csv_path: Some(csv),
+                        csv_path: csv,
                         ..ModelTable::default()
                     });
                     self.queries.push((name.clone(), query));
@@ -621,7 +649,51 @@ fn gradient_fill(measure: &FieldRef) -> serde_json::Value {
     })
 }
 
-fn build(report: &Report, report_dir: &Path, snapshot: Option<crate::DatasetColumns<'_>>) -> Built {
+/// The M query of a live table: the dataset's SQL run on the server.
+fn live_query(table: &crate::live::LiveTable) -> Vec<String> {
+    let m = |s: &str| {
+        s.replace('"', "\"\"")
+            .replace('\r', "")
+            .replace('\n', "#(lf)")
+    };
+    let target = &table.target;
+    let database = match target.kind {
+        dv_core::DbKind::Mysql => format!(
+            "MySQL.Database(\"{}\", \"{}\", [ReturnSingleDatabase=true])",
+            m(&target.address()),
+            m(&target.database)
+        ),
+        _ => format!(
+            "PostgreSQL.Database(\"{}\", \"{}\")",
+            m(&target.address()),
+            m(&target.database)
+        ),
+    };
+    vec![
+        "let".to_string(),
+        format!("    Database = {database},"),
+        // Only the Postgres connector takes options here; MySQL refuses any.
+        match target.kind {
+            dv_core::DbKind::Postgres => format!(
+                "    Source = Value.NativeQuery(Database, \"{}\", null, [EnableFolding=true])",
+                m(&table.sql)
+            ),
+            _ => format!(
+                "    Source = Value.NativeQuery(Database, \"{}\")",
+                m(&table.sql)
+            ),
+        },
+        "in".to_string(),
+        "    Source".to_string(),
+    ]
+}
+
+fn build<'a>(
+    report: &'a Report,
+    report_dir: &'a Path,
+    snapshot: Option<crate::DatasetColumns<'a>>,
+    live: &'a crate::live::LiveTables,
+) -> Built {
     let mut b = Builder {
         report,
         report_dir,
@@ -631,6 +703,7 @@ fn build(report: &Report, report_dir: &Path, snapshot: Option<crate::DatasetColu
         dataset_tables: HashMap::new(),
         source_tables: HashMap::new(),
         snapshot,
+        live,
     };
     for dataset in &report.datasets {
         b.add_dataset(dataset);
@@ -787,8 +860,9 @@ pub(crate) fn export_pbip(
     report: &Report,
     report_dir: &Path,
     out: &Path,
+    live: &crate::live::LiveTables,
 ) -> Result<Exported, InteropError> {
-    let built = build(report, report_dir, None);
+    let built = build(report, report_dir, None, live);
     let name = sanitize(&report.name);
     crate::fsx::create_dir_all(out).map_err(io_err(out))?;
 
@@ -897,8 +971,9 @@ pub(crate) fn export_pbit(
     report: &Report,
     report_dir: &Path,
     out: &Path,
+    live: &crate::live::LiveTables,
 ) -> Result<Exported, InteropError> {
-    write_archive(report, report_dir, out, None)
+    write_archive(report, report_dir, out, None, live)
 }
 
 /// A `.pbix` whose `DataModel` holds the tables with a snapshot of their CSV data.
@@ -908,7 +983,13 @@ pub(crate) fn export_pbix(
     out: &Path,
     options: &crate::ExportOptions<'_>,
 ) -> Result<Exported, InteropError> {
-    write_archive(report, report_dir, out, Some(options))
+    write_archive(
+        report,
+        report_dir,
+        out,
+        Some(options),
+        &crate::live::LiveTables::new(),
+    )
 }
 
 #[cfg(feature = "pbix")]
@@ -939,8 +1020,14 @@ fn write_archive(
     report_dir: &Path,
     out: &Path,
     pbix: Option<&crate::ExportOptions<'_>>,
+    live: &crate::live::LiveTables,
 ) -> Result<Exported, InteropError> {
-    let mut built = build(report, report_dir, pbix.and_then(|o| o.dataset_columns));
+    let mut built = build(
+        report,
+        report_dir,
+        pbix.and_then(|o| o.dataset_columns),
+        live,
+    );
     let layout = serde_json::to_string(&legacy_layout(&built.pages))
         .map_err(|e| InteropError::Format(e.to_string()))?;
     let mut parts: Vec<(&str, Vec<u8>)> = vec![("Version", encode_utf16le("1.28"))];

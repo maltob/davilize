@@ -793,6 +793,19 @@ pub fn export_report(
     dir: &Path,
     values: &BTreeMap<String, String>,
 ) -> Result<ExportSummary, ApiError> {
+    export_report_with(engine, report, format, dir, values, false)
+}
+
+/// [`export_report`], keeping Postgres and MySQL sources connected in Tableau and Power BI
+/// exports when `live` is set.
+pub fn export_report_with(
+    engine: &Engine,
+    report: &Report,
+    format: ExportFormat,
+    dir: &Path,
+    values: &BTreeMap<String, String>,
+    live: bool,
+) -> Result<ExportSummary, ApiError> {
     // Visual ids become file names, so the report must pass validation first.
     report.validate()?;
     let bound = bind_params(&report.parameters, values)?;
@@ -800,7 +813,7 @@ pub fn export_report(
         .map_err(|e| ApiError::new("io", format!("cannot create {}: {e}", dir.display())))?;
     let stem = output_stem(&report.name);
     if let Some(interop) = format.interop() {
-        return export_interop(report, interop, dir, &stem);
+        return export_interop(report, interop, dir, &stem, live);
     }
     let mut files = Vec::new();
     let warnings = Vec::new();
@@ -887,6 +900,7 @@ fn export_interop(
     format: dv_interop::Format,
     dir: &Path,
     stem: &str,
+    live: bool,
 ) -> Result<ExportSummary, ApiError> {
     use dv_interop::Format;
     let out = match format {
@@ -923,10 +937,12 @@ fn export_interop(
                 })
                 .map_err(|e| e.to_string())
         };
+        let targets = |connection: &str| dv_engine::resolve_connection(connection).ok();
         let options = dv_interop::ExportOptions {
             column_values: Some(&compute),
             dataset_columns: Some(&describe),
             write_snapshot: Some(&write),
+            connection_targets: live.then_some(&targets as dv_interop::ConnectionTargets<'_>),
         };
         dv_interop::export_with(report, Path::new(""), format, &out, &options)
     } else {

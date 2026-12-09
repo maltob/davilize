@@ -151,11 +151,37 @@ this way for it, along with datasets over database and web sources. The rows are
 Library users pass `ExportOptions::write_snapshot`; `dv_interop::snapshots` lists the files
 it will be asked for. Without it the export goes ahead as before, with a warning.
 
+## Live database connections
+
+By default a dataset over a database is saved as a CSV file (above), so the export works for
+anyone, with no access to the database. To keep Postgres and MySQL/MariaDB datasets connected
+instead, export with `--live` (CLI) or one of the "live database" entries of the app's Export
+menu (shown when the report has such a source). Not for `.pbix`, which always holds data.
+
+- Power BI: each dataset becomes a table loaded by
+  `Value.NativeQuery(PostgreSQL.Database("server:port", "db"), "<sql>")` (or
+  `MySQL.Database`). MySQL and MariaDB need the MySQL Connector/NET on the Power BI computer.
+- Tableau: each dataset becomes Custom SQL on a `postgres` or `mysql` connection.
+- The server, port, database and user come from the connection reference
+  (`DAVILIZE_CONN_<NAME>` or the app's keychain). The password is never written: Power BI or
+  Tableau asks for it when the file is opened.
+- The dataset's SQL is rewritten for the database: `"source"."table"` becomes the table
+  name, and MySQL gets back-quoted identifiers. SQL only DuckDB understands (`::` casts,
+  `EXCLUDE`, `GROUP BY ALL`, `QUALIFY`, `COLUMNS(...)`, `ILIKE` on MySQL), SQL that reads
+  other datasets of the report, and connections that are not configured fall back to a CSV
+  file, with a warning.
+
+Importing reads these back: a `PostgreSQL.Database` or `MySQL.Database` query (native SQL or
+a picked table) in Power BI, and a `postgres` or `mysql` connection (a table or Custom SQL)
+in Tableau, become a database source and a SQL dataset. Each database gets its own
+connection reference, and a warning gives the server details to set it to.
+
 ## What does not convert
 
 - Sources other than CSV when exporting (Parquet, JSON, Arrow); datasets over databases
-  and web sources become CSV snapshots (see above). Databases
-  and extracts (`.hyper`) are skipped when importing.
+  and web sources become CSV snapshots (see above), or live queries for Postgres and
+  MySQL (see [live connections](#live-database-connections)). SQL Server and other
+  databases, and extracts (`.hyper`), are skipped when importing.
 - Custom SQL datasets and IP lookups as live queries: they are exported as CSV snapshots
   (see above). Row limits, `is_null`-style edge filters in some forms, and
   measure aliases (the output name becomes `<agg>_<field>`).

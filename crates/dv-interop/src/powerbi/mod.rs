@@ -42,6 +42,8 @@ pub(crate) struct ModelTable {
     /// A table with no CSV file behind it: every column's values come from the engine
     /// (a `.pbix` only).
     pub snapshot: bool,
+    /// The database query the table loads, when it is a live Postgres or MySQL query.
+    pub live: Option<model::LiveQuery>,
 }
 
 #[derive(Debug, Clone)]

@@ -347,6 +347,7 @@ fn tmdl_tables_parse_back() {
         csv_path: None,
         key_columns: Vec::new(),
         snapshot: false,
+        live: None,
     };
     let query = vec![
         "let".to_string(),

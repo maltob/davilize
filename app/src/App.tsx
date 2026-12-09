@@ -80,6 +80,19 @@ const EXPORT_FORMATS = isWeb
   ? ALL_EXPORT_FORMATS.filter((f) => WEB_EXPORT_FORMATS.includes(f.value))
   : ALL_EXPORT_FORMATS;
 
+/** Exports that keep Postgres and MySQL/MariaDB sources connected (desktop only). */
+const LIVE_EXPORT_FORMATS = [
+  { value: "twb-live", label: "Tableau workbook, live database (.twb)" },
+  { value: "pbit-live", label: "Power BI template, live database (.pbit)" },
+  { value: "pbip-live", label: "Power BI project, live database" },
+];
+
+/** The export menu for `report`: live variants when it reads a Postgres or MySQL database. */
+function exportFormats(report: Report) {
+  const live = !isWeb && report.sources.some((s) => s.type === "database" && (s.kind === "postgres" || s.kind === "mysql"));
+  return live ? [...EXPORT_FORMATS, ...LIVE_EXPORT_FORMATS] : EXPORT_FORMATS;
+}
+
 type ToastTone = "info" | "success" | "error";
 interface Toast {
   id: number;
@@ -987,7 +1000,7 @@ export default function App() {
                   ? "Build a chart first, then export"
                   : "Export the report"
             }
-            items={EXPORT_FORMATS.map((f) => ({ label: f.label, onSelect: () => void exportReport(f.value) }))}
+            items={exportFormats(report).map((f) => ({ label: f.label, onSelect: () => void exportReport(f.value) }))}
           >
             <Icon name="download" size={15} />
             Export

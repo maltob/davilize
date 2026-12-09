@@ -188,9 +188,14 @@ pub async fn export_report(
 ) -> Result<ExportSummary, ApiError> {
     let state = state.inner().clone();
     blocking(move || {
-        let format = ExportFormat::parse(&format)?;
+        // `twb-live`, `pbit-live`, `pbip-live`: keep database sources connected.
+        let (format, live) = match format.strip_suffix("-live") {
+            Some(base) => (base, true),
+            None => (format.as_str(), false),
+        };
+        let format = ExportFormat::parse(format)?;
         let engine = state.lock_engine()?;
-        service::export_report(&engine, &report, format, Path::new(&dir), &values)
+        service::export_report_with(&engine, &report, format, Path::new(&dir), &values, live)
     })
     .await
 }

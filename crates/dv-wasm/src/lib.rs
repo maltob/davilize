@@ -768,6 +768,7 @@ pub fn interop_export_pbix(
             column_values: Some(&compute),
             dataset_columns: Some(&describe),
             write_snapshot: Some(&snapshot_in_store),
+            ..Default::default()
         };
         let exported = dv_interop::export_with(
             &report,

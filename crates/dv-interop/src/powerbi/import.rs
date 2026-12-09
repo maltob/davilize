@@ -334,10 +334,13 @@ fn read_datamodel(path: &Path, warnings: &mut Vec<String>) -> Option<Model> {
                 .push((measure.name.clone(), measure.expression.clone()));
         }
         for partition in &table.partitions {
-            if let PartitionSource::M { expression } = &partition.source
-                && out.csv_path.is_none()
-            {
-                out.csv_path = super::model::csv_path_from_query(expression);
+            if let PartitionSource::M { expression } = &partition.source {
+                if out.live.is_none() {
+                    out.live = super::model::live_from_query(expression);
+                }
+                if out.csv_path.is_none() {
+                    out.csv_path = super::model::csv_path_from_query(expression);
+                }
             }
         }
         model.tables.push(out);
@@ -532,7 +535,64 @@ fn build(
     // One source and one dataset per table.
     let mut names = UniqueNames::default();
     let mut infos: Vec<TableInfo> = Vec::new();
+    let mut databases: Vec<(String, String, dv_core::DbKind, String)> = Vec::new();
     for table in &model.tables {
+        if let Some(live) = &table.live {
+            let key = (live.server.clone(), live.database.clone());
+            let source = match databases
+                .iter()
+                .find(|(s, d, k, _)| (s, d) == (&key.0, &key.1) && *k == live.kind)
+            {
+                Some((_, _, _, name)) => name.clone(),
+                None => {
+                    let name = names.claim(&sanitize(&live.database));
+                    report.sources.push(Source {
+                        name: name.clone(),
+                        kind: SourceKind::Database {
+                            kind: live.kind,
+                            connection: name.clone(),
+                        },
+                    });
+                    let (server, port) = match live.server.rsplit_once(':') {
+                        Some((s, p)) if p.parse::<u16>().is_ok() => (s, p.parse().ok()),
+                        _ => (live.server.as_str(), None),
+                    };
+                    let hint = crate::live::LiveTarget {
+                        kind: live.kind,
+                        server: server.to_string(),
+                        port,
+                        database: live.database.clone(),
+                        user: None,
+                    }
+                    .connection_hint();
+                    warnings.push(format!(
+                        "database source '{name}' needs its connection '{name}': set it to {hint}"
+                    ));
+                    databases.push((key.0, key.1, live.kind, name.clone()));
+                    name
+                }
+            };
+            let query = names.claim(&format!("{}_query", table.name));
+            let dataset = names.claim(&table.name);
+            match crate::live::from_native(&live.sql, &source, live.kind) {
+                Ok(sql) => report.datasets.push(Dataset {
+                    name: query.clone(),
+                    source,
+                    sql: Some(sql),
+                    joins: Vec::new(),
+                    calculated_fields: Vec::new(),
+                }),
+                Err(reason) => warnings.push(format!(
+                    "the database query of table '{}' could not be read: {reason}",
+                    table.name
+                )),
+            }
+            infos.push(TableInfo {
+                dataset,
+                source: query,
+            });
+            continue;
+        }
         let source = names.claim(&format!("{}_csv", table.name));
         let dataset = names.claim(&table.name);
         let path = match &table.csv_path {

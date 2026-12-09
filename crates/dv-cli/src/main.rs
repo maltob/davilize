@@ -90,6 +90,12 @@ enum Command {
         /// The file to write (a folder for pbip).
         #[arg(long)]
         out: PathBuf,
+        /// Keep datasets over Postgres and MySQL/MariaDB sources connected to the database
+        /// (not for pbix): the server, port, database and user come from DAVILIZE_CONN_<NAME>,
+        /// and Power BI or Tableau asks for the password. Without it their rows are saved
+        /// as CSV files beside the export.
+        #[arg(long)]
+        live: bool,
     },
     /// Show the schema and column profile of a data file (CSV, Parquet, JSON, Arrow IPC).
     Inspect {
@@ -101,7 +107,7 @@ enum Command {
     /// A data file (CSV, Parquet, JSON, Arrow IPC: .arrow/.feather) is exposed as a
     /// view named after its file stem. A database source of a report is read-only;
     /// its connection comes from the environment variable DAVILIZE_CONN_<NAME>
-    /// (SQLite: a file path; Postgres: a connection string), and its tables are
+    /// (SQLite: a file path; Postgres or MySQL/MariaDB: a connection string), and its tables are
     /// exposed as "<source>"."<table>".
     ///
     /// With a .dvz report, --param binds its parameters, and each declared parameter
@@ -433,7 +439,8 @@ fn main() -> ExitCode {
             report,
             format,
             out,
-        } => interop_cmd::export_file(&report, format, &out, &log),
+            live,
+        } => interop_cmd::export_file(&report, format, &out, live, &log),
         Command::Inspect { file } => inspect(&file, &log),
         Command::RunSql {
             input,

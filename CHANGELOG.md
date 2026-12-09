@@ -2,6 +2,15 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
+## Unreleased
+
+### Added
+- Live database connections in Tableau and Power BI export (`davilize export --live`, and "live database" entries in the app's Export menu): datasets over Postgres and MySQL/MariaDB stay connected to the server instead of being saved as CSV files. The server, port, database and user are written; the password never is.
+- Import reads live Postgres and MySQL connections back: Power BI `PostgreSQL.Database` / `MySQL.Database` queries and Tableau `postgres` / `mysql` connections, including Custom SQL and joins between database tables.
+
+### Fixed
+- `run-sql --help` mentions MySQL/MariaDB connection strings.
+
 ## 0.5.1 (2026-12-07)
 
 ### Changed

@@ -5,6 +5,7 @@
 
 pub mod expr;
 pub mod fsx;
+pub mod live;
 mod powerbi;
 mod tableau;
 mod util;
@@ -173,7 +174,14 @@ pub struct ExportOptions<'a> {
     /// Writes the datasets Power BI and Tableau cannot rebuild (see [`snapshots`]). Without
     /// it those datasets are exported as they are, with a warning.
     pub write_snapshot: Option<WriteSnapshot<'a>>,
+    /// Keeps datasets over Postgres and MySQL/MariaDB sources connected to their database
+    /// (except in a `.pbix`): looks a connection reference up and returns its connection
+    /// string. Only the server, port, database and user are written, never the password.
+    pub connection_targets: Option<ConnectionTargets<'a>>,
 }
+
+/// Returns the connection string of a connection reference, if it is configured.
+pub type ConnectionTargets<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// A dataset exported as a CSV file of its rows, written next to the export: Power BI and
 /// Tableau cannot run a custom SQL query or an IP lookup (an address in a network or range),
@@ -192,6 +200,15 @@ pub struct Snapshot {
 /// those defined by SQL. Files are named `<export name>.<dataset>.csv`, beside the export
 /// (inside a Power BI Project folder).
 pub fn snapshots(report: &Report, format: Format, out: &Path) -> Vec<Snapshot> {
+    planned_snapshots(report, format, out, &live::LiveTables::new())
+}
+
+fn planned_snapshots(
+    report: &Report,
+    format: Format,
+    out: &Path,
+    live: &live::LiveTables,
+) -> Vec<Snapshot> {
     let stem = out
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -211,6 +228,7 @@ pub fn snapshots(report: &Report, format: Format, out: &Path) -> Vec<Snapshot> {
                 || (d.sql.is_some() && format != Format::Pbix)
                 || remote_source(report, d).is_some()
         })
+        .filter(|d| !live.contains_key(&d.source))
         .map(|d| {
             let path = dir.join(format!("{stem}.{}.csv", d.name));
             Snapshot {
@@ -318,10 +336,20 @@ pub fn export_with(
         .map_err(|e| InteropError::Invalid(e.to_string()))?;
     let mut warnings = Vec::new();
     let mut written = Vec::new();
+    let made_live;
+    let (report, live) = match options.connection_targets {
+        Some(targets) if format != Format::Pbix => {
+            let (changed, tables, notes) = live::plan(report, targets, options.dataset_columns);
+            warnings = notes;
+            made_live = changed;
+            (&made_live, tables)
+        }
+        _ => (report, live::LiveTables::new()),
+    };
     let snapshotted;
     let report = match options.write_snapshot {
         Some(write) => {
-            let planned = snapshots(report, format, out);
+            let planned = planned_snapshots(report, format, out, &live);
             if format == Format::Pbip && !planned.is_empty() {
                 std::fs::create_dir_all(out).map_err(|e| InteropError::Io {
                     path: out.to_path_buf(),
@@ -337,8 +365,8 @@ pub fn export_with(
                 })?;
                 written.push(snapshot.path.clone());
             }
-            let (changed, notes) = with_snapshots(report, &planned, format);
-            warnings = notes;
+            let (changed, mut notes) = with_snapshots(report, &planned, format);
+            warnings.append(&mut notes);
             snapshotted = changed;
             &snapshotted
         }
@@ -360,10 +388,10 @@ pub fn export_with(
         }
     };
     let mut exported = match format {
-        Format::Twb => tableau::export(report, report_dir, false, out),
-        Format::Twbx => tableau::export(report, report_dir, true, out),
-        Format::Pbit => powerbi::export_pbit(report, report_dir, out),
-        Format::Pbip => powerbi::export_pbip(report, report_dir, out),
+        Format::Twb => tableau::export(report, report_dir, false, out, &live),
+        Format::Twbx => tableau::export(report, report_dir, true, out, &live),
+        Format::Pbit => powerbi::export_pbit(report, report_dir, out, &live),
+        Format::Pbip => powerbi::export_pbip(report, report_dir, out, &live),
         Format::Pbix => powerbi::export_pbix(report, report_dir, out, options),
     }?;
     // A packaged workbook holds its data: the snapshot is inside it.

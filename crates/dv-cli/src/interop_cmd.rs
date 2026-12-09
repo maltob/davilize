@@ -89,7 +89,13 @@ pub fn import_file(input: &Path, out: &Path, log: &Log) -> CliResult<()> {
 }
 
 /// Exports the report at `input` as `format` to `out`.
-pub fn export_file(input: &Path, format: InteropFormat, out: &Path, log: &Log) -> CliResult<()> {
+pub fn export_file(
+    input: &Path,
+    format: InteropFormat,
+    out: &Path,
+    live: bool,
+    log: &Log,
+) -> CliResult<()> {
     let report = Report::load(input)?;
     let report_dir = input
         .parent()
@@ -122,10 +128,12 @@ pub fn export_file(input: &Path, format: InteropFormat, out: &Path, log: &Log) -
                 })
                 .map_err(|e| e.to_string())
         };
+        let targets = |connection: &str| dv_engine::resolve_connection(connection).ok();
         let options = ExportOptions {
             column_values: Some(&compute),
             dataset_columns: Some(&describe),
             write_snapshot: Some(&write),
+            connection_targets: live.then_some(&targets as dv_interop::ConnectionTargets<'_>),
         };
         dv_interop::export_with(&report, &report_dir, format.format(), out, &options)
     } else {

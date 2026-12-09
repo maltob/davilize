@@ -22,10 +22,20 @@ struct TableSpec {
     filename: String,
     directory: String,
     source_name: String,
+    /// A live database query instead of a text file.
+    live: Option<crate::live::LiveTable>,
 }
 
 impl TableSpec {
     fn relation(&self) -> String {
+        if let Some(live) = &self.live {
+            return format!(
+                "<relation connection='{}' name='{}' type='text'>{}</relation>",
+                xml_escape(&self.connection),
+                xml_escape(&self.filename),
+                xml_escape(&live.sql)
+            );
+        }
         format!(
             "<relation connection='{}' name='{}' table='[{}]' type='table' />",
             xml_escape(&self.connection),
@@ -35,6 +45,21 @@ impl TableSpec {
     }
 
     fn named_connection(&self) -> String {
+        if let Some(live) = &self.live {
+            let t = &live.target;
+            let (class, port) = match t.kind {
+                dv_core::DbKind::Mysql => ("mysql", 3306),
+                _ => ("postgres", 5432),
+            };
+            return format!(
+                "<named-connection caption='{server}' name='{conn}'><connection authentication='username-password' class='{class}' dbname='{db}' odbc-native-protocol='' one-time-sql='' port='{port}' server='{server}' username='{user}' /></named-connection>",
+                server = xml_escape(&t.server),
+                conn = xml_escape(&self.connection),
+                db = xml_escape(&t.database),
+                port = t.port.unwrap_or(port),
+                user = xml_escape(t.user.as_deref().unwrap_or("")),
+            );
+        }
         format!(
             "<named-connection caption='{dir}' name='{conn}'><connection class='textscan' directory='{dir}' filename='{file}' password='' server='' /></named-connection>",
             dir = xml_escape(&self.directory),
@@ -66,6 +91,7 @@ struct Exporter<'a> {
     warnings: Vec<String>,
     /// (file on disk, path inside the archive)
     data_files: Vec<(PathBuf, String)>,
+    live: &'a crate::live::LiveTables,
 }
 
 impl Exporter<'_> {
@@ -74,6 +100,28 @@ impl Exporter<'_> {
     }
 
     fn table_for(&mut self, source_name: &str) -> Option<TableSpec> {
+        if let Some(live) = self.live.get(source_name) {
+            let class = match live.target.kind {
+                dv_core::DbKind::Mysql => "mysql",
+                _ => "postgres",
+            };
+            let name = source_name.strip_suffix("_live").unwrap_or(source_name);
+            return Some(TableSpec {
+                connection: format!(
+                    "{class}.{}",
+                    sanitize(&format!(
+                        "{}_{}",
+                        live.target.address(),
+                        live.target.database
+                    ))
+                ),
+                filename: name.to_string(),
+                directory: String::new(),
+                // One named connection per database.
+                source_name: format!("{class}:{}:{}", live.target.address(), live.target.database),
+                live: Some(live.clone()),
+            });
+        }
         let source = find_source(self.report, source_name)?;
         let SourceKind::File { path, format } = &source.kind else {
             self.warn(format!(
@@ -109,6 +157,7 @@ impl Exporter<'_> {
             filename,
             directory,
             source_name: source_name.to_string(),
+            live: None,
         })
     }
 
@@ -776,6 +825,7 @@ pub(crate) fn export(
     report_dir: &Path,
     packaged: bool,
     out: &Path,
+    live: &crate::live::LiveTables,
 ) -> Result<Exported, InteropError> {
     let mut exporter = Exporter {
         report,
@@ -783,6 +833,7 @@ pub(crate) fn export(
         packaged,
         warnings: Vec::new(),
         data_files: Vec::new(),
+        live,
     };
     let mut datasources: Vec<ExDs> = Vec::new();
     for dataset in &report.datasets {

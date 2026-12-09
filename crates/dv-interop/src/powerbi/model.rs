@@ -201,6 +201,96 @@ pub(crate) fn snapshot_query(columns: &[ModelColumn], cells: &[&Vec<String>]) ->
     out
 }
 
+/// A table loaded from a database by an M query.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LiveQuery {
+    pub kind: dv_core::DbKind,
+    pub server: String,
+    pub database: String,
+    /// The SQL the query runs, in the database's own dialect.
+    pub sql: String,
+}
+
+/// The M string literal starting at `text` (after any spaces), unescaped, and the rest.
+fn m_string(text: &str) -> Option<(String, &str)> {
+    let rest = text.trim_start().strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' if chars.peek().map(|(_, n)| *n) == Some('"') => {
+                out.push('"');
+                chars.next();
+            }
+            '"' => return Some((out, &rest[i + 1..])),
+            '#' if rest[i..].starts_with("#(") => {
+                let end = rest[i..].find(')')?;
+                match &rest[i + 2..i + end] {
+                    "lf" => out.push('\n'),
+                    "cr" => out.push('\r'),
+                    "tab" => out.push('\t'),
+                    "#" => out.push('#'),
+                    other => {
+                        let code = u32::from_str_radix(other, 16).ok()?;
+                        out.push(char::from_u32(code)?);
+                    }
+                }
+                for _ in 0..end {
+                    chars.next();
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// Finds a `PostgreSQL.Database` or `MySQL.Database` source in an M query, and the SQL it
+/// runs: a `Value.NativeQuery`, or a table picked by navigation (`{[Schema=..., Item=...]}`
+/// or `{[Name=..., Kind="Table"]}`).
+pub(crate) fn live_from_query(query: &str) -> Option<LiveQuery> {
+    let (kind, at) = [
+        ("PostgreSQL.Database(", dv_core::DbKind::Postgres),
+        ("MySQL.Database(", dv_core::DbKind::Mysql),
+    ]
+    .into_iter()
+    .find_map(|(call, kind)| query.find(call).map(|at| (kind, at + call.len())))?;
+    let (server, rest) = m_string(&query[at..])?;
+    let rest = rest.trim_start().strip_prefix(',')?;
+    let (database, rest) = m_string(rest)?;
+    let quote = |name: &str| match kind {
+        dv_core::DbKind::Mysql => format!("`{}`", name.replace('`', "``")),
+        _ => format!("\"{}\"", name.replace('"', "\"\"")),
+    };
+    let sql = if let Some(native) = rest.find("Value.NativeQuery(") {
+        // The SQL is the second argument.
+        let args = &rest[native + "Value.NativeQuery(".len()..];
+        let comma = args.find(',')?;
+        m_string(&args[comma + 1..])?.0
+    } else {
+        let item = ["Item=", "Name="].iter().find_map(|key| {
+            let at = rest.find(key)?;
+            m_string(&rest[at + key.len()..]).map(|(s, _)| s)
+        })?;
+        let schema = rest
+            .find("Schema=")
+            .and_then(|at| m_string(&rest[at + "Schema=".len()..]))
+            .map(|(s, _)| s);
+        match schema {
+            Some(schema) if kind == dv_core::DbKind::Postgres => {
+                format!("SELECT * FROM {}.{}", quote(&schema), quote(&item))
+            }
+            _ => format!("SELECT * FROM {}", quote(&item)),
+        }
+    };
+    Some(LiveQuery {
+        kind,
+        server,
+        database,
+        sql,
+    })
+}
+
 /// Finds the path in `File.Contents("...")` of an M query.
 pub(crate) fn csv_path_from_query(query: &str) -> Option<String> {
     let at = query.find("File.Contents(")?;
@@ -425,6 +515,9 @@ pub(crate) fn parse_tmdl_table(text: &str) -> Option<ModelTable> {
                 }
                 i += 1;
             }
+            if table.live.is_none() {
+                table.live = super::model::live_from_query(&query);
+            }
             if table.csv_path.is_none() {
                 table.csv_path = super::model::csv_path_from_query(&query);
             }
@@ -611,6 +704,9 @@ pub(crate) fn parse_schema_json(root: &Value) -> Option<Model> {
             .flatten()
         {
             let query = expression_text(&p["source"]["expression"]);
+            if table.live.is_none() {
+                table.live = live_from_query(&query);
+            }
             if table.csv_path.is_none() {
                 table.csv_path = csv_path_from_query(&query);
             }

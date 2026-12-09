@@ -84,8 +84,8 @@ Serve a folder over HTTP. See [publishing.md](publishing.md).
 ### `import <FILE> --out <REPORT>`
 Convert a Tableau or Power BI file into a `.dvz` report. What can't be converted is listed as warnings. See [interop.md](interop.md).
 
-### `export <REPORT> --format twb|twbx|pbit|pbip|pbix --out <PATH>`
-Write a report as a Tableau workbook or Power BI file. See [interop.md](interop.md).
+### `export <REPORT> --format twb|twbx|pbit|pbip|pbix --out <PATH> [--live]`
+Write a report as a Tableau workbook or Power BI file. With `--live`, datasets over Postgres and MySQL/MariaDB sources stay connected to the database instead of being saved as CSV files (not for `pbix`). See [interop.md](interop.md#live-database-connections).
 
 ### `param list <REPORT>`
 List declared parameters. With `--json`, a JSON array on stdout.

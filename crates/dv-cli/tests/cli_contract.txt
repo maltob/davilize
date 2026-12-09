@@ -24,6 +24,7 @@ flag --format <FORMAT>
   values twb, twbx, pbit, pbip, pbix
 flag --json
 flag --out <OUT>
+flag --live
 flag -h, --help
 
 [davilize inspect]

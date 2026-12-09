@@ -316,9 +316,6 @@ fn flatten<'a, 'b>(
             if right.attribute("type") == Some("join") {
                 return Err("a join nested on its right side".into());
             }
-            if right.attribute("type") == Some("text") {
-                return Err("custom SQL".into());
-            }
             tables.push(Table { relation: *right });
             let kind = match relation.attribute("join") {
                 Some("left") => JoinKind::Left,
@@ -347,8 +344,7 @@ fn flatten<'a, 'b>(
             joins.push(FlatJoin { kind, keys });
             Ok(())
         }
-        Some("text") => Err("custom SQL".into()),
-        Some("table") | None => {
+        Some("table") | Some("text") | None => {
             tables.push(Table { relation });
             Ok(())
         }
@@ -357,8 +353,16 @@ fn flatten<'a, 'b>(
 }
 
 enum Location {
-    File { path: String, format: FileFormat },
-    Database { kind: DbKind, connection: String },
+    File {
+        path: String,
+        format: FileFormat,
+    },
+    Database {
+        kind: DbKind,
+        connection: String,
+        /// The server details, for a warning saying how to configure the connection.
+        hint: Option<String>,
+    },
 }
 
 fn normalise(path: &str) -> String {
@@ -430,11 +434,29 @@ fn location_for(
         "sqlite" | "sqlite3" => Ok(Location::Database {
             kind: DbKind::Sqlite,
             connection: sanitize(connection.attribute("dbname").unwrap_or("sqlite")),
+            hint: None,
         }),
-        "postgres" => Ok(Location::Database {
-            kind: DbKind::Postgres,
-            connection: sanitize(connection.attribute("dbname").unwrap_or("postgres")),
-        }),
+        "postgres" | "mysql" => {
+            let kind = if class == "mysql" {
+                DbKind::Mysql
+            } else {
+                DbKind::Postgres
+            };
+            let dbname = connection.attribute("dbname").unwrap_or(class);
+            let attr = |name: &str| connection.attribute(name).filter(|v| !v.is_empty());
+            let target = crate::live::LiveTarget {
+                kind,
+                server: attr("server").unwrap_or("localhost").to_string(),
+                port: attr("port").and_then(|p| p.parse().ok()),
+                database: dbname.to_string(),
+                user: attr("username").map(str::to_string),
+            };
+            Ok(Location::Database {
+                kind,
+                connection: sanitize(dbname),
+                hint: Some(target.connection_hint()),
+            })
+        }
         "hyper" | "dataengine" => Err("a Tableau extract, which cannot be read".into()),
         "" => Err("a connection without a type".into()),
         other => Err(format!("a {other} connection, which is not supported")),
@@ -479,7 +501,8 @@ fn import_datasource(ds: Node<'_, '_>, ctx: &mut Ctx<'_>, report: &mut Report) -
 
     // One source per table.
     let mut source_names = Vec::new();
-    let mut database_table: Option<String> = None;
+    // The SQL of each database table, which becomes a dataset of its own.
+    let mut database_sql: Vec<Option<String>> = Vec::new();
     for table in &tables {
         let connection = table
             .relation
@@ -504,13 +527,25 @@ fn import_datasource(ds: Node<'_, '_>, ctx: &mut Ctx<'_>, report: &mut Report) -
                     }
                 };
                 source_names.push(name);
+                database_sql.push(None);
             }
-            Ok(Location::Database { kind, connection }) => {
-                let key = format!("db:{kind:?}:{connection}");
+            Ok(Location::Database {
+                kind,
+                connection,
+                hint,
+            }) => {
+                let key = format!("db:{kind:?}:{connection}:{}", hint.as_deref().unwrap_or(""));
                 let name = match ctx.sources_by_path.get(&key) {
                     Some(existing) => existing.clone(),
                     None => {
                         let name = ctx.rel_names.claim(&connection);
+                        // A server database gets a connection reference of its own, as two
+                        // servers may hold databases of the same name.
+                        let connection = if hint.is_some() {
+                            name.clone()
+                        } else {
+                            connection.clone()
+                        };
                         report.sources.push(Source {
                             name: name.clone(),
                             kind: SourceKind::Database {
@@ -519,14 +554,38 @@ fn import_datasource(ds: Node<'_, '_>, ctx: &mut Ctx<'_>, report: &mut Report) -
                             },
                         });
                         ctx.sources_by_path.insert(key, name.clone());
+                        if let Some(hint) = hint {
+                            ctx.warn(format!(
+                                "database source '{name}' needs its connection '{connection}': set it to {hint}"
+                            ));
+                        }
                         name
                     }
                 };
-                let table_name = bracket_parts(table.relation.attribute("table").unwrap_or(""))
-                    .pop()
-                    .unwrap_or_else(|| table.name());
-                database_table = Some(table_name);
+                let sql = if table.relation.attribute("type") == Some("text") {
+                    let text = table.relation.text().unwrap_or("").trim();
+                    match crate::live::from_native(text, &name, kind) {
+                        Ok(sql) => sql,
+                        Err(reason) => {
+                            ctx.warn(format!(
+                                "datasource '{label}' has custom SQL that could not be read ({reason}) and was skipped"
+                            ));
+                            return None;
+                        }
+                    }
+                } else {
+                    let table_name = bracket_parts(table.relation.attribute("table").unwrap_or(""))
+                        .pop()
+                        .unwrap_or_else(|| table.name());
+                    format!(
+                        "SELECT * FROM \"{}\".\"{}\"",
+                        name,
+                        table_name.replace('"', "\"\"")
+                    )
+                };
+                database_sql.push(Some(sql));
                 source_names.push(name);
+                continue;
             }
             Err(reason) => {
                 ctx.warn(format!(
@@ -545,19 +604,26 @@ fn import_datasource(ds: Node<'_, '_>, ctx: &mut Ctx<'_>, report: &mut Report) -
         joins: Vec::new(),
         calculated_fields: Vec::new(),
     };
-    if let Some(table) = database_table {
-        if tables.len() > 1 {
-            ctx.warn(format!(
-                "datasource '{label}' joins database tables, which is not imported"
-            ));
-            return None;
-        }
-        dataset.sql = Some(format!(
-            "SELECT * FROM \"{}\".\"{}\"",
-            dataset.source,
-            table.replace('"', "\"\"")
-        ));
+    if tables.len() == 1
+        && let Some(sql) = database_sql[0].take()
+    {
+        dataset.sql = Some(sql);
     } else {
+        // Database tables in a join each become a SQL dataset that the join reads.
+        for (index, sql) in database_sql.iter_mut().enumerate() {
+            if let Some(sql) = sql.take() {
+                let name = ctx.rel_names.claim(&tables[index].name());
+                report.datasets.push(Dataset {
+                    name: name.clone(),
+                    source: source_names[index].clone(),
+                    sql: Some(sql),
+                    joins: Vec::new(),
+                    calculated_fields: Vec::new(),
+                });
+                source_names[index] = name;
+            }
+        }
+        dataset.source = source_names[0].clone();
         for (index, join) in joins.iter().enumerate() {
             let right = &tables[index + 1];
             let right_name = right.name();
