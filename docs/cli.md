@@ -84,8 +84,10 @@ Serve a folder over HTTP. See [publishing.md](publishing.md).
 ### `import <FILE> --out <REPORT>`
 Convert a Tableau or Power BI file into a `.dvz` report. What can't be converted is listed as warnings. See [interop.md](interop.md).
 
-### `export <REPORT> --format twb|twbx|pbit|pbip|pbix --out <PATH> [--live]`
+### `export <REPORT> --format twb|twbx|pbit|pbip|pbix|interactive --out <PATH> [--live] [--offline [--viewer-dir <DIR>]]`
 Write a report as a Tableau workbook or Power BI file. With `--live`, datasets over Postgres and MySQL/MariaDB sources stay connected to the database instead of being saved as CSV files (not for `pbix`). See [interop.md](interop.md#live-database-connections).
+
+`--format interactive` writes one HTML file that opens the report in a browser with its dashboards, parameters and filters working. By default the file is small and loads the Davilize engine from https://maltob.github.io/davilize/ when it opens. `--offline` packs the engine into the file instead (about 20 MB), downloading it from that site once at export time; `--viewer-dir <DIR>` reads it from a local web build (`app/dist`) rather than downloading. `--offline` is refused with any other format. See [publishing.md](publishing.md#interactive-reports).
 
 ### `param list <REPORT>`
 List declared parameters. With `--json`, a JSON array on stdout.

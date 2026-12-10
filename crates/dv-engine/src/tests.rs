@@ -200,6 +200,23 @@ fn database_dataset_without_sql_is_rejected_with_a_clear_message() {
 }
 
 #[test]
+fn database_tables_lists_the_views_of_a_database_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.sqlite");
+    sqlite_fixture(&path);
+
+    let engine = Engine::new().unwrap();
+    engine
+        .register_database("wh", dv_core::DbKind::Sqlite, &path.to_string_lossy())
+        .unwrap();
+    assert_eq!(
+        engine.database_tables("wh").unwrap(),
+        ["customers", "orders"]
+    );
+    assert!(engine.database_tables("nothing").unwrap().is_empty());
+}
+
+#[test]
 fn database_source_reads_connection_from_environment() {
     // The variable name is unlikely to be set on any machine.
     let source = Source {
@@ -781,4 +798,128 @@ fn a_geo_file_reads_with_geojson_geometry() {
             .starts_with("{\"type\":\"Polygon\"")
     );
     assert_eq!(cell(&rows[0], "area", 0).unwrap(), "150.0");
+}
+
+/// Serves the files in `dir` over HTTP on 127.0.0.1, answering HEAD and ranged GET requests as
+/// httpfs expects. Returns the base URL.
+fn serve_dir(dir: std::path::PathBuf) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut stream = stream;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut parts = line.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_string();
+                    let path = parts
+                        .next()
+                        .unwrap_or("/")
+                        .trim_start_matches('/')
+                        .to_string();
+                    let mut range = None;
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) == 0
+                            || header.trim().is_empty()
+                        {
+                            break;
+                        }
+                        let lower = header.to_ascii_lowercase();
+                        if let Some(value) = lower.strip_prefix("range: bytes=") {
+                            let (a, b) = value.trim().split_once('-').unwrap();
+                            range = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().ok()));
+                        }
+                    }
+                    let Ok(body) = fs::read(dir.join(&path)) else {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                        continue;
+                    };
+                    let (status, slice) = match range {
+                        Some((a, b)) => {
+                            let end = b.map_or(body.len(), |b| (b + 1).min(body.len()));
+                            ("206 Partial Content", &body[a..end])
+                        }
+                        None => ("200 OK", &body[..]),
+                    };
+                    let mut head = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n",
+                        slice.len()
+                    );
+                    if let Some((a, _)) = range {
+                        head += &format!(
+                            "Content-Range: bytes {a}-{}/{}\r\n",
+                            a + slice.len() - 1,
+                            body.len()
+                        );
+                    }
+                    head += "\r\n";
+                    let _ = stream.write_all(head.as_bytes());
+                    if method != "HEAD" {
+                        let _ = stream.write_all(slice);
+                    }
+                }
+            });
+        }
+    });
+    base
+}
+
+#[test]
+fn file_sources_read_from_a_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write_sample(dir.path());
+    let engine = Engine::new().unwrap();
+    engine
+        .conn
+        .execute_batch(&format!(
+            "COPY (SELECT * FROM read_csv_auto({})) TO {} (FORMAT parquet)",
+            sql::quote_literal(&csv.to_string_lossy()),
+            sql::quote_literal(&dir.path().join("sample.parquet").to_string_lossy()),
+        ))
+        .unwrap();
+    let base = serve_dir(dir.path().to_path_buf());
+    for (name, file, format) in [
+        (
+            "remote_parquet",
+            "sample.parquet",
+            dv_core::FileFormat::Parquet,
+        ),
+        ("remote_csv", "sample.csv", dv_core::FileFormat::Csv),
+    ] {
+        let source = Source {
+            name: name.into(),
+            kind: SourceKind::File {
+                path: format!("{base}/{file}").into(),
+                format,
+            },
+        };
+        assert!(dv_core::remote_url(format!("{base}/{file}").as_ref()).is_some());
+        engine
+            .register_source(&source, Path::new("does-not-matter"))
+            .unwrap();
+        let batches = engine
+            .query(&format!("SELECT sum(units) AS u FROM {name}"))
+            .unwrap();
+        assert_eq!(cell(&batches[0], "u", 0).unwrap(), "17", "{name}");
+    }
+    let xlsx = Source {
+        name: "remote_xlsx".into(),
+        kind: SourceKind::File {
+            path: format!("{base}/book.xlsx").into(),
+            format: dv_core::FileFormat::Xlsx,
+        },
+    };
+    let err = engine.register_source(&xlsx, Path::new("")).unwrap_err();
+    assert!(err.to_string().contains("from a URL"), "{err}");
+    assert!(dv_core::remote_url(Path::new("data/sales.parquet")).is_none());
+    assert!(dv_core::remote_url(Path::new("S3://bucket/key.parquet")).is_some());
 }

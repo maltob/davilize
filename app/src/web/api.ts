@@ -1,9 +1,10 @@
 // The web page's version of `api` in ../api.ts: same functions, backed by the browser engine.
 
-import type { Dataset, Filter, ImportedReport, Parameter, Report, SignInCode, Source, Visual } from "../types";
+import type { AddedDataset, ConnectedDatabase, SavedConnection, Dataset, Filter, ImportedReport, Parameter, Report, SignInCode, Source, Visual } from "../types";
 import { engine, guard } from "./engine";
 import { clearDraft, readDraft, writeDraft } from "./draft";
 import { download, filesReady, putFile } from "./files";
+import { linkedFolder, rescanFolder } from "./folder";
 import { unwrap, wasm } from "./wasm";
 
 export const webApi = {
@@ -36,7 +37,17 @@ export const webApi = {
   registerDataset: (dataset: Dataset) => guard(() => engine.registerDataset(dataset)),
   cancelQuery: () => guard(() => engine.cancel()),
   createSampleReport: () => guard(() => engine.createSample()),
+  refreshReport: (report: Report, path: string | null) =>
+    guard(async () => {
+      await rescanFolder();
+      return engine.openReportText(JSON.stringify(report), path ?? "Untitled report");
+    }),
   addWebSource: (existingNames: string[], source: Source) => guard(() => engine.addWebSource(existingNames, source)),
+  connectDatabase: (): Promise<ConnectedDatabase> =>
+    Promise.reject({ kind: "source", message: "Connecting to a database needs the desktop app." }),
+  databaseConnections: async (): Promise<SavedConnection[]> => [],
+  addDatabaseTables: (): Promise<AddedDataset[]> =>
+    Promise.reject({ kind: "source", message: "Connecting to a database needs the desktop app." }),
   saveCredential: async (connection: string, secret: string) => engine.saveCredential(connection, secret),
   forgetCredential: async (connection: string) => engine.forgetCredential(connection),
   startMicrosoftSignIn: (): Promise<SignInCode> =>
@@ -49,11 +60,19 @@ export const webApi = {
  * Reopens the report kept by the draft autosave, with its data files. Resolves to null when there
  * is no draft. A draft that cannot be opened (its data files were removed) is thrown away.
  */
-export async function restoreDraft() {
+export async function restoreDraft(): Promise<
+  { opened: Awaited<ReturnType<typeof engine.openReportText>>; path: string | null } | { folder: string } | null
+> {
   const draft = await readDraft();
   if (!draft) return null;
+  await filesReady;
+  // The browser asks again after a reload before the page may read a linked folder. Keep the
+  // draft until it is allowed, rather than throwing it away for missing files.
+  const folder = linkedFolder();
+  if (folder && !folder.connected && draft.report.sources.some((s) => s.type === "file")) {
+    return { folder: folder.name };
+  }
   try {
-    await filesReady;
     const opened = await guard(() =>
       engine.openReportText(JSON.stringify(draft.report), draft.path ?? "Untitled report"),
     );

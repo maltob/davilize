@@ -24,6 +24,10 @@ interface Props {
   onSelect: (dataset: string) => void;
   onAddFiles: () => void;
   onAddWeb: () => void;
+  /** Add → Database; left out where databases cannot be reached (the web version). */
+  onAddDatabase?: () => void;
+  /** Web only, where the browser can link a folder. */
+  onAddFolder?: () => void;
   onAddField: (column: ColumnView, target: FieldTarget) => void;
   /** Each resolves to an error message, or null when the change was applied. */
   onSaveCalculated: (dataset: string, field: CalculatedField, original: string | null) => Promise<string | null>;
@@ -65,6 +69,8 @@ export function DataPanel({
   onSelect,
   onAddFiles,
   onAddWeb,
+  onAddDatabase,
+  onAddFolder,
   onAddField,
   onSaveCalculated,
   onDeleteCalculated,
@@ -101,7 +107,9 @@ export function DataPanel({
             disabled={busy}
             items={[
               { label: "Data files…", icon: "database", onSelect: onAddFiles },
+              ...(onAddFolder ? [{ label: "Linked folder…", icon: "database" as const, onSelect: onAddFolder }] : []),
               { label: "Web data…", icon: "database", onSelect: onAddWeb },
+              ...(onAddDatabase ? [{ label: "Database…", icon: "database" as const, onSelect: onAddDatabase }] : []),
               { label: "Calculated field", icon: "fx", onSelect: () => ask("calc"), disabled: !active, separator: true },
               { label: "Joined dataset", icon: "dashboard", onSelect: () => ask("join"), disabled: datasets.length === 0 },
               { label: "Parameter", icon: "at", onSelect: () => ask("param") },

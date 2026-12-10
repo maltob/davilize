@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   api,
+  DATA_EXTENSIONS,
   pickDataFiles,
   pickFileToImport,
   pickProjectFolderToImport,
@@ -14,7 +15,7 @@ import { DashboardsPanel } from "./components/Dashboards";
 import { DataGrid } from "./components/DataGrid";
 import { DataPanel, FIELD_MIME, type FieldTarget } from "./components/DataPanel";
 import { HelpDialog } from "./components/HelpDialog";
-import { CredentialDialog, SignInDialog, WebSourceDialog } from "./components/Connections";
+import { CredentialDialog, DatabaseDialog, SignInDialog, WebSourceDialog } from "./components/Connections";
 import { Welcome } from "./components/Welcome";
 import { ParameterValuesBar } from "./components/Parameters";
 import { Icon } from "./components/icons";
@@ -24,7 +25,7 @@ import { readSpec } from "./chartText";
 import { recommendCharts, type Recommendation } from "./recommend";
 import { AxisShelves, MarksCard, ShelvesHint } from "./components/Shelves";
 import { canRedo, canUndo, createHistory, push, redo, redoLabel, replace, undo, undoLabel, type History } from "./history";
-import { useDatasetTable, useRender } from "./hooks";
+import { bumpDataVersion, useDatasetTable, useRender } from "./hooks";
 import {
   addJoinedDataset,
   applySlots,
@@ -61,9 +62,12 @@ import {
 import { clearDraft, restoreDraft, writeDraft } from "./web/api";
 import { isWeb, WEB_EXPORT_FORMATS } from "./web/platform";
 import { onEngineStarting } from "./web/status";
-import type { ApiError, CalculatedField, ColumnView, Dashboard, Dataset, OpenedReport, Parameter, Report, Visual, WebSource } from "./types";
+import { canLinkFolder, linkFolder, linkedFolder, reconnectFolder } from "./web/folder";
+import type { ApiError, CalculatedField, ColumnView, Dashboard, DatabaseSource, Dataset, DbKind, OpenedReport, Parameter, Report, Source, Visual } from "./types";
 
 const ALL_EXPORT_FORMATS = [
+  { value: "interactive", label: "Interactive report (HTML, engine from the web)" },
+  { value: "interactive-offline", label: "Interactive report, offline (HTML, about 20 MB)" },
   { value: "html", label: "HTML page" },
   { value: "xlsx", label: "Excel workbook" },
   { value: "csv", label: "CSV per chart" },
@@ -301,6 +305,9 @@ export default function App() {
   /** A connection that needs a secret or a Microsoft sign-in, waiting for the person. */
   const [asking, setAsking] = useState<{ error: ApiError; resolve(ok: boolean): void } | null>(null);
   const [webDialog, setWebDialog] = useState(false);
+  /** A linked folder the browser must be allowed to read again before the draft reopens. */
+  const [folderPrompt, setFolderPrompt] = useState<string | null>(null);
+  const [databaseDialog, setDatabaseDialog] = useState(false);
 
   /**
    * Runs `action`; when it fails for want of a connection's secret or a sign-in, asks for it and
@@ -320,7 +327,7 @@ export default function App() {
     }
   }
 
-  async function addWebSource(source: WebSource) {
+  async function addWebSource(source: Source) {
     const existing = [...report.sources.map((s) => s.name), ...report.datasets.map((d) => d.name)];
     const added = await withSignIn(() => api.addWebSource(existing, source));
     changeReport("Add web data", (current) => ({
@@ -331,6 +338,29 @@ export default function App() {
     setSchemas((current) => ({ ...current, [added.dataset.name]: added.columns }));
     selectDataset(added.dataset.name);
     notify(`Added ${added.dataset.name}`);
+  }
+
+  function existingNames() {
+    return [...report.sources.map((s) => s.name), ...report.datasets.map((d) => d.name)];
+  }
+
+  /** Add → Database, first step: asks for the connection string when none is saved, then lists tables. */
+  function connectDatabase(kind: DbKind, name: string) {
+    return withSignIn(() => api.connectDatabase(existingNames(), kind, name));
+  }
+
+  /** Add → Database, second step: one dataset per chosen table, added with the source as one undo step. */
+  async function addDatabaseTables(source: DatabaseSource, tables: string[]) {
+    const added = await withSignIn(() => api.addDatabaseTables(existingNames(), source, tables));
+    if (added.length === 0) return;
+    changeReport(`Add database ${source.name}`, (current) => ({
+      ...current,
+      sources: current.sources.some((s) => s.name === source.name) ? current.sources : [...current.sources, source],
+      datasets: [...current.datasets, ...added.map((a) => a.dataset)],
+    }));
+    setSchemas((current) => ({ ...current, ...Object.fromEntries(added.map((a) => [a.dataset.name, a.columns])) }));
+    selectDataset(added[0]!.dataset.name);
+    notify(added.length === 1 ? `Added ${added[0]!.dataset.name}` : `Added ${added.length} tables from ${source.name}`);
   }
 
   /**
@@ -687,8 +717,8 @@ export default function App() {
     setView("builder");
   }
 
-  async function addFiles() {
-    const paths = await pickDataFiles();
+  async function addFiles(chosen?: string[]) {
+    const paths = chosen ?? (await pickDataFiles());
     if (!paths || paths.length === 0) return;
     await run("Reading data", async () => {
       const existing = [...report.sources.map((s) => s.name), ...report.datasets.map((d) => d.name)];
@@ -705,6 +735,52 @@ export default function App() {
       });
       if (added.length > 0 && !activeDataset) selectDataset(added[0]!.dataset.name);
     });
+  }
+
+  /**
+   * Add → Linked folder (web): the page reads the folder's files in place, so Refresh data picks
+   * up changes. Adds each data file in it that the report does not read yet.
+   */
+  async function addFolder() {
+    const names = await linkFolder();
+    if (!names) return;
+    const used = new Set(report.sources.flatMap((s) => (s.type === "file" ? [s.path.split(/[\\/]/).pop()] : [])));
+    const wanted = new Set([...DATA_EXTENSIONS, "geojson", "gpkg", "shp", "kml", "fgb"]);
+    const data = names.filter((n) => wanted.has(n.split(".").pop()!.toLowerCase()) && !used.has(n));
+    if (data.length === 0) {
+      notify("Linked the folder. It has no data files the report does not already read.");
+      return;
+    }
+    await addFiles(data);
+  }
+
+  /** Reads the report's data again: changed files, files in a linked folder, web sources and databases. */
+  async function refreshData() {
+    if (isWeb && linkedFolder() && !linkedFolder()!.connected) {
+      // Asked first, while the click still counts as the person's own action.
+      if (!(await reconnectFolder())) return;
+    }
+    await run("Refreshing data", async () => {
+      const opened = await api.refreshReport(report, reportPath);
+      setSchemas(Object.fromEntries(opened.datasets.map((d) => [d.name, d.columns])));
+      bumpDataVersion();
+      notify("Data refreshed");
+    });
+  }
+
+  /** After a reload: allows reading the linked folder again, then reopens the unsaved report. */
+  async function reconnectAndRestore() {
+    if (!(await reconnectFolder())) return;
+    setFolderPrompt(null);
+    try {
+      const restored = await restoreDraft();
+      if (restored && "opened" in restored) {
+        showOpened(restored.opened, restored.path, true);
+        notify("Your unsaved changes from last time are back.");
+      }
+    } catch (e) {
+      notify(`Your unsaved changes from last time could not be reopened: ${toApiError(e).message}`, "error");
+    }
   }
 
   async function openReport() {
@@ -778,6 +854,10 @@ export default function App() {
     restoreDraft()
       .then((restored) => {
         if (!restored) return;
+        if ("folder" in restored) {
+          setFolderPrompt(restored.folder);
+          return;
+        }
         showOpened(restored.opened, restored.path, true);
         notify("Your unsaved changes from last time are back.");
       })
@@ -787,14 +867,15 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    if (!isWeb || !draftChecked) return;
+    // While the linked folder waits to be allowed again, the kept draft stays as it is.
+    if (!isWeb || !draftChecked || folderPrompt) return;
     if (!reportDirty) {
       void clearDraft();
       return;
     }
     const timer = window.setTimeout(() => void writeDraft(report, reportPath), 300);
     return () => window.clearTimeout(timer);
-  }, [draftChecked, report, reportPath, reportDirty]);
+  }, [draftChecked, report, reportPath, reportDirty, folderPrompt]);
 
   async function saveReport(asNew: boolean) {
     let path = reportPath;
@@ -952,6 +1033,7 @@ export default function App() {
                   ]
                 : []),
               { label: "Save as", onSelect: () => saveReport(true) },
+              { label: "Refresh data", title: "Read every data source again", onSelect: refreshData },
             ]}
           />
           <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
@@ -1058,6 +1140,8 @@ export default function App() {
             onSelect={selectDataset}
             onAddFiles={addFiles}
             onAddWeb={() => setWebDialog(true)}
+            onAddFolder={isWeb && canLinkFolder() ? addFolder : undefined}
+            onAddDatabase={isWeb ? undefined : () => setDatabaseDialog(true)}
             onAddField={addField}
             onSaveCalculated={saveCalculatedField}
             onDeleteCalculated={deleteCalculatedField}
@@ -1471,7 +1555,33 @@ export default function App() {
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
       <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      {folderPrompt && (
+        <div
+          role="region"
+          aria-label="Linked folder"
+          className="fixed inset-x-0 bottom-4 z-40 mx-auto flex w-fit max-w-[90vw] items-center gap-3 rounded-md border border-border bg-surface px-4 py-3 text-sm shadow-lg"
+        >
+          <span>Your unsaved report reads the folder {folderPrompt}. Allow this page to read it again to reopen the report.</span>
+          <button
+            type="button"
+            className="min-h-9 rounded-md bg-accent px-3 text-sm font-semibold text-accent-text hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            onClick={() => void reconnectAndRestore()}
+          >
+            Reconnect folder
+          </button>
+          <button
+            type="button"
+            className="min-h-9 rounded-md border border-border px-3 text-sm hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            onClick={() => setFolderPrompt(null)}
+          >
+            Discard them
+          </button>
+        </div>
+      )}
       {webDialog && <WebSourceDialog onAdd={addWebSource} onClose={() => setWebDialog(false)} />}
+      {databaseDialog && (
+        <DatabaseDialog onConnect={connectDatabase} onAdd={addDatabaseTables} onClose={() => setDatabaseDialog(false)} />
+      )}
       {asking?.error.kind === "credentials" && <CredentialDialog error={asking.error} onDone={asking.resolve} />}
       {asking?.error.kind === "sign_in" && <SignInDialog error={asking.error} onDone={asking.resolve} />}
     </div>

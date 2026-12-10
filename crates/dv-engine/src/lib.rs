@@ -124,6 +124,27 @@ impl Engine {
     /// named after the source, e.g. `"warehouse"."orders"`.
     pub fn register_source(&self, source: &Source, base_dir: &Path) -> Result<(), EngineError> {
         match &source.kind {
+            SourceKind::File { path, format } if dv_core::remote_url(path).is_some() => {
+                let url = dv_core::remote_url(path).unwrap_or_default();
+                if !dv_core::REMOTE_FORMATS.contains(format) {
+                    return Err(EngineError::Unsupported(format!(
+                        "source '{}': only Parquet, CSV and JSON files can be read from a URL",
+                        source.name
+                    )));
+                }
+                // httpfs reads Parquet in byte ranges, so a query downloads only what it needs.
+                self.load_extension("httpfs")?;
+                let reader = reader_function(*format)?;
+                self.conn.execute_batch(&format!(
+                    "CREATE OR REPLACE VIEW {} AS SELECT * FROM {reader}({})",
+                    sql::quote_ident(&source.name),
+                    sql::quote_literal(url),
+                ))?;
+                if *format == FileFormat::Csv {
+                    self.refine_csv_types(&source.name, reader, Path::new(url))?;
+                }
+                Ok(())
+            }
             SourceKind::File { path, format } => {
                 let full = if path.is_absolute() {
                     path.clone()
@@ -365,6 +386,22 @@ impl Engine {
             .borrow_mut()
             .insert(source.to_string());
         Ok(())
+    }
+
+    /// The tables a registered database source exposes, as the view names in its schema
+    /// (`"source"."table"`), sorted.
+    pub fn database_tables(&self, source: &str) -> Result<Vec<String>, EngineError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT table_name FROM information_schema.tables \
+             WHERE table_catalog = current_database() AND table_schema = ? \
+             ORDER BY table_name",
+        )?;
+        let rows = stmt.query_map([source], |row| row.get::<_, String>(0))?;
+        let mut tables = Vec::new();
+        for row in rows {
+            tables.push(row?);
+        }
+        Ok(tables)
     }
 
     /// Checks a dataset's own SQL before it runs: one SELECT over the report's relations

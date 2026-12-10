@@ -31,6 +31,8 @@ createServer((request, response) => {
     return;
   }
   response.writeHead(200, {
+    // As GitHub Pages does, so a page on another origin can load the engine from here.
+    "Access-Control-Allow-Origin": "*",
     "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
     "Cache-Control": "no-store",
   });

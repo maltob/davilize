@@ -13,6 +13,7 @@
 
 pub mod dashboard;
 pub mod html;
+pub mod interactive;
 pub mod layout;
 pub mod raster;
 pub mod style;

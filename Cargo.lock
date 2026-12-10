@@ -1740,6 +1740,7 @@ version = "0.5.2"
 dependencies = [
  "arrow",
  "dv-core",
+ "flate2",
  "resvg",
  "rust_xlsxwriter",
  "serde_json",

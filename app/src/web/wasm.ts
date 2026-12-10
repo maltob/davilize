@@ -55,6 +55,16 @@ interface DvWasm {
   sqlite_open(name: string, bytes: Uint8Array): string;
   sqlite_table_ipc(name: string, table: string): Uint8Array;
   sqlite_close(name: string): void;
+  interactive_plan(reportJson: string): string;
+  interactive_page(
+    reportJson: string,
+    namesJson: string,
+    tables: Uint8Array,
+    lengthsJson: string,
+    site: string | undefined,
+    assets: Uint8Array,
+    assetLengthsJson: string,
+  ): string;
   interop_export_pbix(reportJson: string, out: string, valuesJson: string, columnsJson: string): string;
 }
 

@@ -22,6 +22,9 @@ pub enum InteropFormat {
     Pbip,
     /// Power BI Desktop file: the tables with a snapshot of their CSV data, and their relationships.
     Pbix,
+    /// Interactive report: one HTML page with the report and its data, which runs in a browser.
+    /// It loads its engine from the Davilize site unless --offline.
+    Interactive,
 }
 
 impl InteropFormat {
@@ -32,6 +35,7 @@ impl InteropFormat {
             InteropFormat::Pbit => Format::Pbit,
             InteropFormat::Pbip => Format::Pbip,
             InteropFormat::Pbix => Format::Pbix,
+            InteropFormat::Interactive => unreachable!("written by export_interactive"),
         }
     }
 }
@@ -84,6 +88,62 @@ pub fn import_file(input: &Path, out: &Path, log: &Log) -> CliResult<()> {
             "warnings": imported.warnings.len(),
             "data_files": imported.files.len(),
         }),
+    );
+    Ok(())
+}
+
+/// Where an offline interactive report gets the engine files it carries.
+pub enum ViewerFiles<'a> {
+    /// Loaded from the Davilize site when the page opens (not offline).
+    Site,
+    /// Downloaded from the Davilize site now.
+    Download,
+    /// Read from a folder laid out like the site (a web build's output).
+    Folder(&'a Path),
+}
+
+/// Writes the interactive report for `input` to `out`.
+pub fn export_interactive(
+    input: &Path,
+    out: &Path,
+    viewer: ViewerFiles<'_>,
+    log: &Log,
+) -> CliResult<()> {
+    let report = Report::load(input)?;
+    let report_dir = input
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let fail = |code: u8| move |message: String| CliError { code, message };
+    let assets = match viewer {
+        ViewerFiles::Site => None,
+        ViewerFiles::Folder(dir) => {
+            Some(dv_render::interactive::read_assets(dir).map_err(fail(EXIT_INPUT))?)
+        }
+        ViewerFiles::Download => {
+            let paths: Vec<&str> = dv_render::interactive::INLINE_ASSETS
+                .iter()
+                .map(|(_, p)| *p)
+                .collect();
+            Some(
+                dv_engine::web::download_assets(dv_render::interactive::SITE, &paths)
+                    .map_err(fail(EXIT_INPUT))?,
+            )
+        }
+    };
+    let engine = Engine::new()?;
+    engine.register_report(&report, &report_dir)?;
+    let html = dv_render::interactive::build(
+        &report,
+        |sql| engine.query(sql).map_err(|e| e.to_string()),
+        assets.as_deref(),
+    )
+    .map_err(fail(EXIT_INPUT))?;
+    std::fs::write(out, &html)
+        .map_err(|e| fail(EXIT_OUTPUT)(format!("cannot write {}: {e}", out.display())))?;
+    log.info(
+        &format!("wrote {} ({} KB)", out.display(), html.len() / 1024),
+        json!({ "path": out.display().to_string(), "bytes": html.len(), "offline": assets.is_some() }),
     );
     Ok(())
 }

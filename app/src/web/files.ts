@@ -8,6 +8,7 @@
 import { zipSync } from "fflate";
 
 import { clearDraft } from "./draft";
+import { folderFile, folderReady, inFolder } from "./folder";
 import { clearStored, deleteStored, listStored, readStored, writeStored } from "./opfs";
 import { apiError } from "./wasm";
 
@@ -30,6 +31,7 @@ export const filesReady: Promise<void> = (async () => {
   for (const { name, file } of await listStored()) {
     if (!store.has(name)) store.set(name, file);
   }
+  await folderReady;
 })();
 
 /** Adds a file (bytes or a picked `File`) and keeps a copy in OPFS where the browser allows it. */
@@ -44,10 +46,10 @@ export function putFile(name: string, data: StoredEntry): void {
   });
 }
 
-/** The entry for a file, bytes or a lazy `File`. */
+/** The entry for a file, bytes or a lazy `File`. A linked folder's copy comes first, read fresh. */
 export async function fileEntry(path: string): Promise<StoredEntry | undefined> {
   await filesReady;
-  return store.get(baseName(path));
+  return (await folderFile(baseName(path))) ?? store.get(baseName(path));
 }
 
 /** A file's bytes. */
@@ -84,7 +86,7 @@ export async function databaseFileFor(connection: string): Promise<string | unde
 }
 
 export function hasFile(path: string): boolean {
-  return store.has(baseName(path));
+  return inFolder(baseName(path)) || store.has(baseName(path));
 }
 
 /** What the browser is keeping, for the "stored in this browser" list. */

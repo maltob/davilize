@@ -5,6 +5,7 @@
 import engine from "@duckdb/duckdb-wasm/dist/duckdb-base.wasm?url";
 import worker from "@duckdb/duckdb-wasm/dist/duckdb-browser-base.worker.js?url";
 
+import { viewerAssets } from "./platform";
 import { setEngineStarting } from "./status";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -21,15 +22,16 @@ export function duck(): Promise<Duck> {
     setEngineStarting(true);
     loading = (async () => {
       const [duckdb, arrow]: any[] = await Promise.all([import("@duckdb/duckdb-wasm"), import("apache-arrow")]);
-      const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), new Worker(worker));
-      await db.instantiate(engine);
+      const given = viewerAssets();
+      const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), startWorker(given?.files["duckdb-worker.js"] ?? worker));
+      await db.instantiate(given?.files["duckdb.wasm"] ?? engine);
       const conn = await db.connect();
       // Extensions (json, parquet, excel, icu, fts, spatial) come from this site, not
       // extensions.duckdb.org: the page makes no requests to other sites and works offline. The
       // build puts them in public/duckdb-extensions/<version>/wasm_eh/ (see
       // scripts/duckdb-extensions.txt, which also says which ones the first visit stores).
-      const repository = new URL("duckdb-extensions", document.baseURI).href;
-      await conn.query(`SET custom_extension_repository = '${repository.replace(/'/g, "''")}'`);
+      const repository = given ? given.extensions : new URL("duckdb-extensions", document.baseURI).href;
+      if (repository) await conn.query(`SET custom_extension_repository = '${repository.replace(/'/g, "''")}'`);
       // Time zones, in UTC as on the desktop, so a report gives the same result everywhere.
       try {
         await conn.query("LOAD icu");
@@ -75,4 +77,16 @@ export function preloadExtension(name: "fts" | "spatial"): void {
   const start = () => void loadExtension(name).catch(() => undefined);
   if ("requestIdleCallback" in window) window.requestIdleCallback(start, { timeout: 5000 });
   else setTimeout(start, 1000);
+}
+
+/**
+ * A worker from `url`. A page may only start workers from its own origin, so a worker on another
+ * site (an interactive report loading the engine from the Davilize site) starts from a small
+ * same-origin script that imports it.
+ */
+function startWorker(url: string): Worker {
+  const absolute = new URL(url, document.baseURI);
+  if (absolute.protocol === "blob:" || absolute.origin === location.origin) return new Worker(absolute.href);
+  const shim = new Blob([`importScripts(${JSON.stringify(absolute.href)});`], { type: "text/javascript" });
+  return new Worker(URL.createObjectURL(shim));
 }

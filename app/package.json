@@ -5,11 +5,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:web": "tsc -b && vite build --mode web",
+    "build:web": "tsc -b && vite build --mode web && vite build --config vite.viewer.config.ts",
     "preview": "vite preview",
     "test:e2e": "playwright test",
     "test:layout": "node --experimental-strip-types --test src/layout.test.ts",
-    "test": "node --experimental-strip-types --test src/layout.test.ts src/chartText.test.ts src/history.test.ts src/joins.test.ts src/web/names.test.ts src/model.test.ts src/recommend.test.ts",
+    "test": "node --experimental-strip-types --test src/layout.test.ts src/chartText.test.ts src/history.test.ts src/joins.test.ts src/web/names.test.ts src/model.test.ts src/recommend.test.ts src/crossfilter.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -24,6 +24,7 @@
     "react-dom": "19.3.1",
     "vega": "6.4.0",
     "vega-embed": "7.4.0",
+    "vega-interpreter": "2.3.2",
     "vega-lite": "6.5.0"
   },
   "devDependencies": {

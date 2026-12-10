@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import embed, { type Result, type VisualizationSpec } from "vega-embed";
+import { expressionInterpreter } from "vega-interpreter";
 import {
   TABLE_MAX_ROWS,
   chartSummary,
@@ -104,11 +105,21 @@ export function ChartView({
   spec,
   label,
   showTable = false,
+  onPick,
 }: {
   spec: Record<string, unknown>;
   label?: string;
   showTable?: boolean;
+  /**
+   * Called when a mark is clicked, with its data row (null for a click on the background) and
+   * whether Ctrl, Cmd or Shift was held.
+   */
+  onPick?: (datum: Record<string, unknown> | null, additive: boolean) => void;
 }) {
+  // The latest handler, so a new one does not redraw the chart.
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+  const pickable = onPick !== undefined;
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const isTable = useMemo(() => isTableSpec(spec), [spec]);
@@ -135,10 +146,24 @@ export function ChartView({
     setError(null);
     const colours = readColours();
     const themed = fitWidth(themedSpec(spec, chartThemeConfig(colours), colours), element.clientWidth) as VisualizationSpec;
-    embed(element, themed, { actions: false, renderer: "svg" })
+    // The interpreter evaluates Vega expressions without eval, which the desktop app's
+    // Content Security Policy (script-src 'self') forbids.
+    embed(element, themed, { actions: false, renderer: "svg", ast: true, expr: expressionInterpreter })
       .then((embedded) => {
-        if (current) result = embedded;
-        else embedded.finalize();
+        if (!current) {
+          embedded.finalize();
+          return;
+        }
+        result = embedded;
+        if (pickable) {
+          element.style.cursor = "pointer";
+          embedded.view.addEventListener("click", (event, item) => {
+            const mouse = event as MouseEvent;
+            const additive = mouse.ctrlKey || mouse.metaKey || mouse.shiftKey;
+            const datum = (item as { datum?: Record<string, unknown> } | null | undefined)?.datum ?? null;
+            pickRef.current?.(datum, additive);
+          });
+        }
       })
       .catch((err: unknown) => {
         if (current) setError(err instanceof Error ? err.message : String(err));
@@ -147,7 +172,7 @@ export function ChartView({
       current = false;
       result?.finalize();
     };
-  }, [spec, drawn, theme, mapWidth]);
+  }, [spec, drawn, theme, mapWidth, pickable]);
 
   return (
     <div className="flex flex-col gap-2">

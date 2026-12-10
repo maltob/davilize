@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { api, toApiError } from "../api";
-import type { ApiError, Paging, SignInCode, WebAuth, WebSource } from "../types";
+import type { ApiError, ConnectedDatabase, DatabaseSource, DbKind, Paging, SavedConnection, SignInCode, Source, WebAuth, WebSource } from "../types";
 import { isWeb } from "../web/platform";
 
 const control =
@@ -66,10 +66,11 @@ const GRAPH = {
 };
 
 /** The form for a new web source. `onAdd` reads it (and may ask for a secret first). */
-export function WebSourceDialog({ onAdd, onClose }: { onAdd(source: WebSource): Promise<void>; onClose(): void }) {
+export function WebSourceDialog({ onAdd, onClose }: { onAdd(source: Source): Promise<void>; onClose(): void }) {
   const [name, setName] = useState("web_data");
   const [url, setUrl] = useState("");
-  const [format, setFormat] = useState<"json" | "csv">("json");
+  const [format, setFormat] = useState<"json" | "csv" | "file">("json");
+  const [fileFormat, setFileFormat] = useState<"parquet" | "csv" | "json">("parquet");
   const [rows, setRows] = useState("");
   const [auth, setAuth] = useState<AuthChoice>("anonymous");
   const [keyPlace, setKeyPlace] = useState<"header" | "query">("header");
@@ -95,7 +96,8 @@ export function WebSourceDialog({ onAdd, onClose }: { onAdd(source: WebSource): 
     setPagingPath(GRAPH.nextLink);
   }
 
-  function build(): WebSource {
+  function build(): Source {
+    if (format === "file") return { name: name.trim() || "web_data", type: "file", path: url.trim(), format: fileFormat };
     const source: WebSource = { name: name.trim() || "web_data", type: "web", url: url.trim() };
     if (format === "csv") source.format = "csv";
     if (format === "json" && rows.trim()) source.rows = rows.trim();
@@ -120,8 +122,10 @@ export function WebSourceDialog({ onAdd, onClose }: { onAdd(source: WebSource): 
     return source;
   }
 
-  const problem = !/^https?:\/\//i.test(url.trim())
-    ? "Enter a URL starting with https://"
+  const problem = !(format === "file" ? /^(https?|s3):\/\//i : /^https?:\/\//i).test(url.trim())
+    ? format === "file"
+      ? "Enter a URL starting with https:// or s3://"
+      : "Enter a URL starting with https://"
     : auth === "microsoft" && !clientId.trim()
       ? "Enter the app registration's client ID."
       : null;
@@ -146,7 +150,7 @@ export function WebSourceDialog({ onAdd, onClose }: { onAdd(source: WebSource): 
     <Modal title="Add web data" id="web-source-heading" onClose={onClose}>
       <form onSubmit={submit} className="flex flex-col gap-3">
         <p className="text-sm text-muted">
-          Read a URL that returns JSON or CSV. Passwords, tokens and keys are asked for separately and never saved in the report.
+          Read a URL that returns JSON or CSV, or a Parquet, CSV or JSON file on the web or in a public S3 bucket. Passwords, tokens and keys are asked for separately and never saved in the report.
           {isWeb && " In the browser this works only for sites that allow requests from web pages."}
         </p>
         <div>
@@ -170,11 +174,29 @@ export function WebSourceDialog({ onAdd, onClose }: { onAdd(source: WebSource): 
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field id="ws-format" text="Returns">
-            <select id="ws-format" className={control} value={format} onChange={(e) => setFormat(e.target.value as "json" | "csv")}>
+            <select id="ws-format" className={control} value={format} onChange={(e) => {
+                const next = e.target.value as "json" | "csv" | "file";
+                setFormat(next);
+                if (next === "file") {
+                  setAuth("anonymous");
+                  setPaging("none");
+                }
+              }}
+            >
               <option value="json">JSON</option>
               <option value="csv">CSV</option>
+              <option value="file">A data file, read as needed</option>
             </select>
           </Field>
+          {format === "file" && (
+            <Field id="ws-file-format" text="File type" hint="Parquet is read in parts, so only what a chart needs is downloaded.">
+              <select id="ws-file-format" className={control} value={fileFormat} onChange={(e) => setFileFormat(e.target.value as "parquet" | "csv" | "json")}>
+                <option value="parquet">Parquet</option>
+                <option value="csv">CSV</option>
+                <option value="json">JSON</option>
+              </select>
+            </Field>
+          )}
           {format === "json" && (
             <Field id="ws-rows" text="Rows are at (optional)" hint="A path such as data or result.items.">
               <input id="ws-rows" className={control} value={rows} onChange={(e) => setRows(e.target.value)} autoComplete="off" />
@@ -182,7 +204,9 @@ export function WebSourceDialog({ onAdd, onClose }: { onAdd(source: WebSource): 
           )}
         </div>
 
-        <Field id="ws-auth" text="Sign-in">
+        {format !== "file" && (
+          <>
+            <Field id="ws-auth" text="Sign-in">
           <select id="ws-auth" className={control} value={auth} onChange={(e) => setAuth(e.target.value as AuthChoice)}>
             <option value="anonymous">None</option>
             <option value="basic">User name and password</option>
@@ -249,6 +273,8 @@ export function WebSourceDialog({ onAdd, onClose }: { onAdd(source: WebSource): 
             )}
           </div>
         )}
+          </>
+        )}
         {paging !== "none" && (
           <Field id="ws-max" text="At most this many pages">
             <input id="ws-max" className={control} value={maxPages} onChange={(e) => setMaxPages(e.target.value)} inputMode="numeric" />
@@ -269,6 +295,201 @@ export function WebSourceDialog({ onAdd, onClose }: { onAdd(source: WebSource): 
           </button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+const DB_KINDS: { value: DbKind; text: string; example: string }[] = [
+  { value: "postgres", text: "PostgreSQL", example: "postgresql://user:password@host:5432/database" },
+  { value: "mysql", text: "MySQL or MariaDB", example: "mysql://user:password@host:3306/database" },
+  { value: "sqlite", text: "SQLite file", example: "C:\\data\\shop.sqlite" },
+];
+
+/**
+ * Add → Database: names a connection, connects (asking for its connection string first when
+ * none is saved), then adds a dataset for each chosen table.
+ */
+export function DatabaseDialog({
+  onConnect,
+  onAdd,
+  onClose,
+}: {
+  onConnect(kind: DbKind, name: string): Promise<ConnectedDatabase>;
+  onAdd(source: DatabaseSource, tables: string[]): Promise<void>;
+  onClose(): void;
+}) {
+  const [kind, setKind] = useState<DbKind>("postgres");
+  const [name, setName] = useState("warehouse");
+  const [connected, setConnected] = useState<ConnectedDatabase | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const example = DB_KINDS.find((k) => k.value === kind)!.example;
+  const nameProblem = /^[A-Za-z0-9_-]+$/.test(name.trim()) ? null : "Use only letters, digits, _ or - in the name.";
+
+  async function attempt(action: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      const err = toApiError(e);
+      if (err.kind !== "cancelled") setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const [saved, setSaved] = useState<SavedConnection[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.databaseConnections().then(
+      (list) => live && setSaved(list),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  function open(kindToUse: DbKind, nameToUse: string) {
+    void attempt(async () => {
+      const result = await onConnect(kindToUse, nameToUse);
+      setConnected(result);
+      setChosen(result.tables.length === 1 ? [...result.tables] : []);
+    });
+  }
+
+  function connect(event: React.FormEvent) {
+    event.preventDefault();
+    if (nameProblem) return;
+    open(kind, name.trim());
+  }
+
+  function forget(connection: string) {
+    if (!window.confirm(`Forget the saved connection string for ${connection}? Reports that use it will ask for it again.`)) return;
+    void attempt(async () => {
+      await api.forgetCredential(connection);
+      setSaved((list) => list.filter((c) => c.name !== connection));
+    });
+  }
+
+  const kindText = (k: DbKind) => DB_KINDS.find((d) => d.value === k)!.text;
+
+  function add(event: React.FormEvent) {
+    event.preventDefault();
+    if (!connected || chosen.length === 0) return;
+    void attempt(async () => {
+      await onAdd(connected.source, chosen);
+      onClose();
+    });
+  }
+
+  const toggle = (table: string) =>
+    setChosen((current) => (current.includes(table) ? current.filter((t) => t !== table) : [...current, table]));
+
+  return (
+    <Modal title="Add database" id="database-heading" onClose={onClose}>
+      {!connected ? (
+        <form onSubmit={connect} className="flex flex-col gap-3">
+          {saved.length > 0 && (
+            <section aria-labelledby="db-saved" className="flex flex-col gap-1">
+              <h3 id="db-saved" className={label}>
+                Saved connections
+              </h3>
+              <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto">
+                {saved.map((c) => (
+                  <li key={c.name} className="flex min-h-9 items-center gap-2 rounded-md border border-border px-2">
+                    <span className="flex-1 truncate text-sm">
+                      {c.name} <span className="text-muted">· {kindText(c.kind)}</span>
+                    </span>
+                    <button type="button" className={button} disabled={busy} onClick={() => forget(c.name)}>
+                      Forget
+                    </button>
+                    <button type="button" className={primary} disabled={busy} onClick={() => open(c.kind, c.name)}>
+                      Use
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <h3 className={`${label} mt-2`}>Or add a new connection</h3>
+            </section>
+          )}
+          <p className="text-sm text-muted">
+            Choose a name for this connection. Its connection string is asked for in the next step and kept in your
+            system's keychain under this name, never in the report.
+          </p>
+          <Field id="db-kind" text="Database">
+            <select id="db-kind" className={control} value={kind} onChange={(e) => setKind(e.target.value as DbKind)}>
+              {DB_KINDS.map((k) => (
+                <option key={k.value} value={k.value}>
+                  {k.text}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field
+            id="db-name"
+            text="Connection name"
+            hint={`A short name such as warehouse, not the connection string. That comes next and looks like ${example}`}
+          >
+            <input id="db-name" className={control} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+          </Field>
+          {error && (
+            <p role="alert" className="break-words text-sm text-danger">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" className={button} onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className={primary} disabled={busy || nameProblem !== null} title={nameProblem ?? undefined}>
+              {busy ? "Connecting..." : "Connect"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={add} className="flex flex-col gap-3">
+          <fieldset className="flex flex-col gap-1">
+            <legend className={label}>Tables in {connected.source.name}</legend>
+            {connected.tables.length > 1 && (
+              <label className="flex min-h-8 items-center gap-2 border-b border-border text-sm font-semibold">
+                <input
+                  type="checkbox"
+                  checked={chosen.length === connected.tables.length}
+                  ref={(box) => {
+                    if (box) box.indeterminate = chosen.length > 0 && chosen.length < connected.tables.length;
+                  }}
+                  onChange={() => setChosen(chosen.length === connected.tables.length ? [] : [...connected.tables])}
+                />
+                Select all
+              </label>
+            )}
+            <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
+              {connected.tables.map((table) => (
+                <label key={table} className="flex min-h-8 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={chosen.includes(table)} onChange={() => toggle(table)} />
+                  {table}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {error && (
+            <p role="alert" className="break-words text-sm text-danger">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" className={button} onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className={primary} disabled={busy || chosen.length === 0}>
+              {busy ? "Adding..." : chosen.length > 1 ? `Add ${chosen.length} tables` : "Add"}
+            </button>
+          </div>
+        </form>
+      )}
     </Modal>
   );
 }

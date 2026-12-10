@@ -36,6 +36,7 @@ Names (sources, datasets, visual ids, parameters, calculated fields) use only le
 ```
 
 - File formats: `csv`, `parquet`, `arrow`, `json`, `xlsx` (the first sheet, with a header row) and `geo` (GeoJSON, GeoPackage, shapefile, KML or FlatGeobuf, read with DuckDB's spatial extension; the geometry becomes a GeoJSON text column named `geom`). Relative paths resolve against the report's directory. A shapefile's `.shx`, `.dbf` and `.prj` files must sit beside it.
+- A file's `path` may be a URL: `https://`, `http://` or `s3://` (a public bucket), for `parquet`, `csv` and `json`. The file is read where it is, not copied: Parquet is read in byte ranges, so a chart downloads only the columns and row groups its query needs. The web version and interactive reports need the server to allow requests from web pages (CORS). In the app, choose **Add > Web data** and "A data file, read as needed".
 - Database kinds: `sqlite`, `postgres` and `mysql` (also MariaDB; `mariadb` is accepted as a name for it), attached read-only. Their connection is a SQLite file path, a Postgres connection string, or a MySQL one such as `host=db.example.com user=reader password=... database=shop port=3306`. Not in the web version, except SQLite.
 
 ### Web sources
@@ -57,6 +58,12 @@ A `web` source reads a URL that returns JSON or CSV when the report opens (and o
   - `{ "type": "offset", "param": "offset", "size": 100, "size_param": "limit" }`: a row offset, stopping at a page shorter than `size`.
 
 In the app, choose **Add > Web data**. "Use Microsoft Graph" fills in the URL, rows and paging for Graph's users. The web version reads web sources too, but only from sites that allow requests from web pages (CORS); it keeps a secret only while the page is open, and a Microsoft sign-in needs the desktop app.
+
+### Refreshing and linked folders
+
+**File > Refresh data** reads every source again: files that changed, web sources and databases. Charts and tables redraw with the new rows.
+
+The web version keeps a copy of each chosen file in the browser, so a refresh there sees the copy, not later edits. In Chrome and Edge, **Add > Linked folder** links a folder instead: the page reads its files in place, so Refresh data picks up changes, and each data file at the top of the folder is added. The link survives a reload; the browser then asks once more before the page may read the folder ("Reconnect folder").
 
 ## Datasets
 
@@ -230,6 +237,10 @@ A report's `dashboards` array is omitted when empty, so reports written before d
 A dashboard filter applies to every visual on that dashboard whose dataset has a column named `field` (matched exactly). A visual whose dataset lacks that column is shown without the filter. A shared filter is added after the visual's own filters, and `{"param": ...}` values are bound with the report's parameters. Parameters stay global: one `--param region=North` applies to every dashboard.
 
 A visual placed on two dashboards is rendered once per placement, each with that dashboard's filters, so the two charts can show different numbers.
+
+### Click to filter
+
+In a dashboard's Preview, and in an interactive report, clicking a mark (a bar, a slice, a point) filters the dashboard's other charts to that value; the clicked chart keeps all its marks and fades the others. Ctrl-, Cmd- or Shift-click adds or removes more values. The picks are shown above the grid with **Clear selections**. They are not saved in the report.
 
 ### Layout and other formats
 

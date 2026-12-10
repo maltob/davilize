@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, toApiError } from "./api";
 import type { ApiError, Filter, Parameter, RenderedVisual, Visual } from "./types";
 import { emptyChartHint, hasFields, requestValues } from "./model";
@@ -9,6 +9,25 @@ export interface RenderState {
   error: ApiError | null;
   /** What to add before the chart can be drawn; set instead of an error while shelves are incomplete. */
   hint?: string;
+}
+
+/** Counts Refresh data: every chart and table reads its rows again when it changes. */
+let dataVersion = 0;
+const dataListeners = new Set<() => void>();
+
+export function bumpDataVersion(): void {
+  dataVersion += 1;
+  for (const listener of dataListeners) listener();
+}
+
+function useDataVersion(): number {
+  return useSyncExternalStore(
+    (listener) => {
+      dataListeners.add(listener);
+      return () => dataListeners.delete(listener);
+    },
+    () => dataVersion,
+  );
 }
 
 const IDLE: RenderState = { loading: false, result: null, error: null };
@@ -32,6 +51,7 @@ export function useRender(
   const valuesKey = JSON.stringify(requested);
   const parametersKey = JSON.stringify(parameters);
   const filtersKey = JSON.stringify(dashboardFilters);
+  const version = useDataVersion();
   useEffect(() => {
     if (!visual || !hasFields(visual)) {
       setState(IDLE);
@@ -72,7 +92,7 @@ export function useRender(
     // `requested` and `parameters` are represented by their JSON keys, which keeps
     // the effect from re-running on every render when the objects are new but equal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visual, delay, valuesKey, parametersKey, blocked, filtersKey]);
+  }, [visual, delay, valuesKey, parametersKey, blocked, filtersKey, version]);
   return state;
 }
 
@@ -90,6 +110,7 @@ export function useDatasetTable(
 ): TableState {
   const [state, setState] = useState<TableState>({ loading: false, table: null, error: null });
   const words = mode === "search" ? query.trim() : "";
+  const version = useDataVersion();
   useEffect(() => {
     if (!dataset || (mode === "search" && !words)) {
       setState({ loading: false, table: null, error: null });
@@ -121,6 +142,6 @@ export function useDatasetTable(
       current = false;
       clearTimeout(timer);
     };
-  }, [dataset, mode, words]);
+  }, [dataset, mode, words, version]);
   return state;
 }

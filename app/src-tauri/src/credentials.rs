@@ -38,7 +38,9 @@ pub fn save_secret(connection: &str, value: &str) -> Result<(), ApiError> {
     dv_engine::connection_env_var(connection)?;
     entry(&secret_key(connection))?
         .set_password(value)
-        .map_err(|e| ApiError::internal(format!("cannot save to the keychain: {e}")))
+        .map_err(|e| ApiError::internal(format!("cannot save to the keychain: {e}")))?;
+    remember_connection(connection);
+    Ok(())
 }
 
 /// Forgets a connection's secret and its Microsoft sign-in.
@@ -49,7 +51,111 @@ pub fn forget(connection: &str) -> Result<(), ApiError> {
         }
     }
     cache().remove(connection);
+    let mut names = index();
+    names.retain(|n| n != connection);
+    write_index(&names);
     Ok(())
+}
+
+/// The keychain entry listing the names of saved connections (names only, no secrets), since
+/// keychains cannot be searched the same way on every system.
+const INDEX_KEY: &str = "connections";
+
+fn index() -> Vec<String> {
+    entry(INDEX_KEY)
+        .ok()
+        .and_then(|e| e.get_password().ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_index(names: &[String]) {
+    if let (Ok(e), Ok(text)) = (entry(INDEX_KEY), serde_json::to_string(names)) {
+        let _ = e.set_password(&text);
+    }
+}
+
+/// Adds a connection to the list of saved ones (a secret saved before the list existed is
+/// added the first time it is used).
+pub fn remember_connection(connection: &str) {
+    let mut names = index();
+    if !names.iter().any(|n| n == connection) {
+        names.push(connection.to_string());
+        names.sort();
+        write_index(&names);
+    }
+}
+
+/// A saved database connection, for Add → Database.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SavedConnection {
+    pub name: String,
+    pub kind: dv_core::DbKind,
+}
+
+/// The saved connections whose secret is a database connection string.
+pub fn database_connections() -> Vec<SavedConnection> {
+    index()
+        .into_iter()
+        .filter_map(|name| {
+            let kind = database_kind(&secret(&name)?)?;
+            Some(SavedConnection { name, kind })
+        })
+        .collect()
+}
+
+/// The kind of database a connection string reaches, or `None` when it is not one (a token
+/// or key for a web source).
+pub fn database_kind(secret: &str) -> Option<dv_core::DbKind> {
+    use dv_core::DbKind;
+    let text = secret.trim();
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("mysql:") || lower.starts_with("mariadb:") {
+        Some(DbKind::Mysql)
+    } else if lower.starts_with("postgres:")
+        || lower.starts_with("postgresql:")
+        || lower.split_whitespace().any(|part| {
+            ["host=", "dbname=", "port="]
+                .iter()
+                .any(|key| part.starts_with(key))
+        })
+    {
+        Some(DbKind::Postgres)
+    } else if [".sqlite", ".sqlite3", ".db", ".db3"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+    {
+        Some(DbKind::Sqlite)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::database_kind;
+    use dv_core::DbKind;
+
+    #[test]
+    fn connection_strings_are_told_apart_from_tokens() {
+        let cases = [
+            ("mysql://root:pw@127.0.0.1:3306/shop", Some(DbKind::Mysql)),
+            ("postgresql://u:p@db/sales", Some(DbKind::Postgres)),
+            (
+                "host=db.example.com user=me password=x dbname=sales",
+                Some(DbKind::Postgres),
+            ),
+            ("dbname=sales", Some(DbKind::Postgres)),
+            (r"C:\data\shop.sqlite", Some(DbKind::Sqlite)),
+            ("/srv/app.db", Some(DbKind::Sqlite)),
+            ("eyJhbGciOiJIUzI1NiJ9.e30.abc", None),
+            ("user:password", None),
+            ("", None),
+        ];
+        for (secret, kind) in cases {
+            assert_eq!(database_kind(secret), kind, "{secret}");
+        }
+    }
 }
 
 /// A Microsoft account signed in for a connection.

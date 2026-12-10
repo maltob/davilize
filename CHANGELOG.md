@@ -2,6 +2,15 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
+## Unreleased
+
+### Added
+- Interactive reports: one HTML file that opens the report in a browser with its dashboards, parameters and filters working. **Export > Interactive report** in the app, or `davilize export --format interactive`. By default the file loads the engine from the Davilize site; `--offline` (or "Interactive report, offline") packs it in, about 20 MB, and the page then makes no network requests. Database datasets are carried as their rows; no secret is written.
+- Click to filter: in a dashboard's Preview and in interactive reports, clicking a bar, slice or point filters the other charts; Ctrl-, Cmd- or Shift-click picks more values.
+- Files read from a URL: a file source's path may be an `https://`, `http://` or public `s3://` URL for Parquet, CSV and JSON. Parquet is read in byte ranges, so only what a chart needs is downloaded. In the app: **Add > Web data**, "A data file, read as needed". Interactive reports keep such sources as URLs instead of packing them.
+- **File > Refresh data** reads every source again, in the desktop app and the web version.
+- Linked folders in the web version (Chrome and Edge): **Add > Linked folder** reads a folder's files in place, so Refresh data picks up changes. The link survives a reload, after the browser asks once more.
+
 ## 0.5.2 (2026-12-08)
 
 ### Added

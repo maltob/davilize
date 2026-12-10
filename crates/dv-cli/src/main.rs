@@ -96,6 +96,15 @@ enum Command {
         /// as CSV files beside the export.
         #[arg(long)]
         live: bool,
+        /// Interactive only: carry the browser engine inside the page (about 20 MB), so it
+        /// works without internet. The engine files are downloaded from the Davilize site
+        /// unless --viewer-dir gives them.
+        #[arg(long)]
+        offline: bool,
+        /// Interactive only: a folder laid out like the Davilize site (the web build's output)
+        /// to read the engine files from, for --offline.
+        #[arg(long, value_name = "DIR", requires = "offline")]
+        viewer_dir: Option<PathBuf>,
     },
     /// Show the schema and column profile of a data file (CSV, Parquet, JSON, Arrow IPC).
     Inspect {
@@ -440,7 +449,23 @@ fn main() -> ExitCode {
             format,
             out,
             live,
-        } => interop_cmd::export_file(&report, format, &out, live, &log),
+            offline,
+            viewer_dir,
+        } => match format {
+            interop_cmd::InteropFormat::Interactive => {
+                let viewer = match (&viewer_dir, offline) {
+                    (Some(dir), _) => interop_cmd::ViewerFiles::Folder(dir),
+                    (None, true) => interop_cmd::ViewerFiles::Download,
+                    (None, false) => interop_cmd::ViewerFiles::Site,
+                };
+                interop_cmd::export_interactive(&report, &out, viewer, &log)
+            }
+            _ if offline => Err(CliError {
+                code: EXIT_INPUT,
+                message: "--offline is for --format interactive".into(),
+            }),
+            _ => interop_cmd::export_file(&report, format, &out, live, &log),
+        },
         Command::Inspect { file } => inspect(&file, &log),
         Command::RunSql {
             input,

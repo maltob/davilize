@@ -104,6 +104,11 @@ function loadFonts(): Promise<void> {
   return fontsLoaded;
 }
 
+/** True for a file source read from the web (http, https or s3) rather than a chosen file. */
+export function isRemote(path: string): boolean {
+  return /^(https?|s3):\/\//i.test(path);
+}
+
 const READERS = {
   csv: "read_csv_auto",
   parquet: "read_parquet",
@@ -175,6 +180,7 @@ class WebEngine {
   async registerSource(source: Source): Promise<void> {
     if (source.type === "web") return this.registerWeb(source);
     if (source.type !== "file") return this.registerDatabase(source);
+    if (isRemote(source.path)) return this.registerRemote(source.name, source.path, source.format);
     const entry = await fileEntry(source.path);
     if (!entry) {
       throw apiError("io", `file not found: ${baseName(source.path)}. Choose it again with Add data or Open.`);
@@ -190,6 +196,8 @@ class WebEngine {
       await conn.query(`CREATE OR REPLACE VIEW ${view} AS SELECT * FROM ${quote(table)}`);
     } else {
       const name = baseName(source.path);
+      // A file registered before (a refresh) is dropped first, so its new contents are read.
+      await db.dropFile(name).catch(() => undefined);
       if (entry instanceof File) {
         // DuckDB reads the file in slices as the query needs them: nothing is copied into memory.
         await db.registerFileHandle(name, entry, duckdb.DuckDBDataProtocol.BROWSER_FILEREADER, true);
@@ -222,6 +230,30 @@ class WebEngine {
       if (source.format === "csv") await this.refineCsvTypes(source.name, name);
     }
     if (!this.views.includes(source.name)) this.views.push(source.name);
+  }
+
+  /**
+   * A Parquet, CSV or JSON file at a URL. DuckDB-Wasm reads it over HTTP itself, Parquet in byte
+   * ranges, so a query downloads only the columns and row groups it needs. The server must allow
+   * requests from other sites (CORS).
+   */
+  private async registerRemote(name: string, url: string, format: string): Promise<void> {
+    if (format !== "parquet" && format !== "csv" && format !== "json") {
+      throw apiError("source", `source '${name}': only Parquet, CSV and JSON files can be read from a URL`);
+    }
+    const view = quote(name);
+    try {
+      await this.run(`CREATE OR REPLACE VIEW ${view} AS SELECT * FROM ${READERS[format]}(${literal(url)})`);
+      await this.describe(`SELECT * FROM ${view}`);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw apiError(
+        "source",
+        `Cannot read ${url} for '${name}'. The server may not allow requests from a web page (CORS), or it cannot be reached; the desktop app reads any site. (${reason})`,
+      );
+    }
+    if (format === "csv") await this.refineCsvTypes(name, url);
+    if (!this.views.includes(name)) this.views.push(name);
   }
 
   /**
@@ -542,7 +574,7 @@ class WebEngine {
     if (report.visuals.some(needsTextSearch)) preloadExtension("fts");
     const missing: string[] = [];
     for (const source of report.sources) {
-      if (source.type === "file" && !hasFile(source.path)) missing.push(baseName(source.path));
+      if (source.type === "file" && !isRemote(source.path) && !hasFile(source.path)) missing.push(baseName(source.path));
       if (source.type === "database" && source.kind === "sqlite" && !(await databaseFileFor(source.connection))) {
         missing.push(`${source.connection}.sqlite`);
       }
@@ -693,6 +725,49 @@ class WebEngine {
     return this.textTable(`SELECT * FROM (SUMMARIZE ${quote(dataset)})`);
   }
 
+  /**
+   * An interactive report: one HTML page with the report and its data, which opens in a browser
+   * on this same engine. It loads the engine from the Davilize site, or with `offline` carries it.
+   */
+  private async interactiveReport(report: Report, offline: boolean): Promise<Uint8Array> {
+    const w = await wasm();
+    const plan = unwrap<{ report: Report; tables: { name: string; sql: string }[] }>(w.interactive_plan(JSON.stringify(report)));
+    const join = (parts: Uint8Array[]) => {
+      const joined = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+      let offset = 0;
+      for (const p of parts) {
+        joined.set(p, offset);
+        offset += p.length;
+      }
+      return { joined, lengths: JSON.stringify(parts.map((p) => p.length)) };
+    };
+    const tables: Uint8Array[] = [];
+    for (const table of plan.tables) tables.push(await this.ipc(table.sql));
+    const data = join(tables);
+    let assets = join([]);
+    if (offline) {
+      const parts: Uint8Array[] = [];
+      for (const path of INTERACTIVE_ASSETS) {
+        const response = await fetch(assetUrl(path));
+        if (!response.ok) throw apiError("output", `cannot read ${path} for the offline report (HTTP ${response.status})`);
+        parts.push(new Uint8Array(await response.arrayBuffer()));
+      }
+      assets = join(parts);
+    }
+    const html = unwrap<{ html: string }>(
+      w.interactive_page(
+        JSON.stringify(plan.report),
+        JSON.stringify(plan.tables.map((t) => t.name)),
+        data.joined,
+        data.lengths,
+        offline ? undefined : INTERACTIVE_SITE,
+        assets.joined,
+        assets.lengths,
+      ),
+    ).html;
+    return new TextEncoder().encode(html);
+  }
+
   private async ipc(sql: string): Promise<Uint8Array> {
     const { arrow } = await duck();
     return arrow.tableToIPC(await this.run(sql), "stream");
@@ -755,7 +830,9 @@ class WebEngine {
       return { joined, lengths: JSON.stringify(parts.map((p) => p.length)) };
     };
 
-    if (format === "html") {
+    if (format === "interactive" || format === "interactive-offline") {
+      files.push({ name: `${stem}.html`, bytes: await this.interactiveReport(report, format === "interactive-offline") });
+    } else if (format === "html") {
       const { joined, lengths } = await results();
       const html = unwrap<{ html: string }>(
         w.export_html(JSON.stringify(report), JSON.stringify(values), JSON.stringify(columns), joined, lengths),
@@ -882,5 +959,18 @@ class WebEngine {
     return "sample.dvz";
   }
 }
+
+/** Where an interactive report loads the engine from. */
+const INTERACTIVE_SITE = "https://maltob.github.io/davilize/";
+
+/** The engine files an offline interactive report carries, in dv_render::interactive::INLINE_ASSETS order. */
+const INTERACTIVE_ASSETS = [
+  "viewer/viewer.js",
+  "viewer/viewer.css",
+  "viewer/duckdb.wasm",
+  "viewer/duckdb-worker.js",
+  "pkg/dv_wasm.js",
+  "pkg/dv_wasm_bg.wasm",
+];
 
 export const engine = new WebEngine();

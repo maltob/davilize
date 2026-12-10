@@ -291,6 +291,23 @@ fn export_html_and_xlsx_write_report_files() {
     export_report(&engine, &report, ExportFormat::Xlsx, &out, &BTreeMap::new()).unwrap();
     let book = fs::read(out.join("Sample_sales.xlsx")).unwrap();
     assert!(book.starts_with(b"PK"), "xlsx is a zip container");
+
+    // The interactive report carries the source's rows and loads the engine from the site.
+    export_report(
+        &engine,
+        &report,
+        ExportFormat::Interactive,
+        &out,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let page = fs::read_to_string(out.join("Sample_sales.html")).unwrap();
+    assert!(page.contains(r#"data-dv-table=""#));
+    assert!(page.contains(dv_render::interactive::SITE));
+    assert!(
+        !page.contains(r#"data-dv-asset="viewer.js""#),
+        "the engine is not carried"
+    );
 }
 
 #[test]
@@ -915,4 +932,169 @@ fn importing_an_unknown_file_is_an_invalid_error() {
     fs::write(&file, "nothing").unwrap();
     let err = import_report(&file).map(|_| ()).unwrap_err();
     assert_eq!(err.kind, "invalid");
+}
+
+/// A SQLite file with an `orders` and a `customers` table, reached through the connection
+/// reference `reference` (set in the environment, as the CLI does).
+fn sqlite_connection(dir: &Path, reference: &str) {
+    let path = dir.join("shop.sqlite");
+    let maker = duckdb::Connection::open_in_memory().unwrap();
+    maker
+        .execute_batch(&format!(
+            "INSTALL sqlite; LOAD sqlite; ATTACH '{}' AS fx (TYPE sqlite); \
+             CREATE TABLE fx.orders (id INTEGER, units INTEGER); \
+             INSERT INTO fx.orders VALUES (1, 3), (2, 5); \
+             CREATE TABLE fx.customers (name VARCHAR); \
+             DETACH fx;",
+            path.to_string_lossy().replace('\'', "''")
+        ))
+        .expect("the SQLite fixture needs the DuckDB sqlite extension (network on first use)");
+    let var = dv_engine::connection_env_var(reference).unwrap();
+    // SAFETY: each test uses its own variable name, read only by that test.
+    unsafe { std::env::set_var(var, path) };
+}
+
+#[test]
+fn connect_database_lists_tables_and_adds_chosen_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    sqlite_connection(dir.path(), "svc_test_shop");
+    let engine = Engine::new().unwrap();
+
+    let connected = connect_database(&engine, &[], DbKind::Sqlite, "svc_test_shop").unwrap();
+    assert_eq!(connected.source.name, "svc_test_shop");
+    assert_eq!(connected.tables, ["customers", "orders"]);
+    assert_eq!(
+        connected.source.secret_reference(),
+        Some("svc_test_shop"),
+        "the secret is filed under the name as given"
+    );
+
+    let taken = vec!["svc_test_shop_orders".to_string()];
+    let added =
+        add_database_tables(&engine, &taken, &connected.source, &["orders".into()]).unwrap();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].dataset.name, "svc_test_shop_orders_2");
+    assert_eq!(
+        added[0].dataset.sql.as_deref(),
+        Some(r#"SELECT * FROM "svc_test_shop"."orders""#)
+    );
+    let names: Vec<_> = added[0].columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["id", "units"]);
+
+    let err = add_database_tables(&engine, &[], &connected.source, &["nope".into()]).unwrap_err();
+    assert_eq!(err.kind, "invalid");
+}
+
+#[test]
+fn connect_database_without_a_saved_connection_asks_for_one() {
+    let engine = Engine::new().unwrap();
+    let err = connect_database(&engine, &[], DbKind::Postgres, "svc-test-never-set").unwrap_err();
+    assert_eq!(err.kind, "credentials");
+}
+
+#[test]
+fn connect_database_names_the_source_apart_from_existing_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    sqlite_connection(dir.path(), "svc_test_taken");
+    let engine = Engine::new().unwrap();
+    let connected = connect_database(
+        &engine,
+        &["svc_test_taken".to_string()],
+        DbKind::Sqlite,
+        "svc_test_taken",
+    )
+    .unwrap();
+    assert_eq!(connected.source.name, "svc_test_taken_2");
+    assert_eq!(connected.source.secret_reference(), Some("svc_test_taken"));
+}
+
+#[test]
+fn a_refused_saved_token_asks_for_it_again() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/data", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let _ = stream
+                .write_all(b"HTTP/1.1 401 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    let var = dv_engine::connection_env_var("svc_refused_token").unwrap();
+    // SAFETY: each test uses its own variable name, read only by that test.
+    unsafe { std::env::set_var(var, "wrong-token") };
+    let source = Source {
+        name: "svc_refused_token".into(),
+        kind: SourceKind::Web {
+            url,
+            format: dv_core::web::WebFormat::Json,
+            rows: None,
+            auth: dv_core::web::WebAuth::Bearer,
+            connection: None,
+            paging: None,
+            max_pages: None,
+        },
+    };
+    let err = add_web_source(&Engine::new().unwrap(), &[], source).unwrap_err();
+    assert_eq!(err.kind, "credentials");
+    assert_eq!(err.connection.as_deref(), Some("svc_refused_token"));
+    assert_eq!(err.secret, Some("bearer"));
+    assert!(!err.message.contains("wrong-token"));
+}
+
+#[test]
+fn web_add_errors_name_the_source_as_typed() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/data", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let _ = stream
+                .write_all(b"HTTP/1.1 500 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    let source = Source {
+        name: "Pokemon list".into(),
+        kind: SourceKind::Web {
+            url,
+            format: dv_core::web::WebFormat::Json,
+            rows: None,
+            auth: dv_core::web::WebAuth::Anonymous,
+            connection: None,
+            paging: None,
+            max_pages: None,
+        },
+    };
+    let err = add_web_source(&Engine::new().unwrap(), &[], source).unwrap_err();
+    assert_eq!(err.kind, "source");
+    assert_eq!(
+        err.message,
+        "cannot read web source 'Pokemon list': HTTP 500"
+    );
+}
+
+#[test]
+fn reload_report_reads_changed_files_and_new_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_engine, added) = engine_with_sales(dir.path());
+    let report = report_with(&added, revenue_by_region());
+    fs::write(
+        dir.path().join("sales.csv"),
+        "region,revenue,units\nNorth,1,2\n",
+    )
+    .unwrap();
+    let (engine, opened) = reload_report(report, "", dir.path()).unwrap();
+    let columns: Vec<_> = opened.datasets[0]
+        .columns
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert!(columns.contains(&"units"), "{columns:?}");
+    let table = preview(&engine, "sales", 10).unwrap();
+    assert_eq!(table.rows.len(), 1);
 }

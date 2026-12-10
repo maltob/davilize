@@ -160,7 +160,12 @@ fn get(
                 429 => " (too many requests: try again later)",
                 _ => "",
             };
-            return Err(format!("HTTP {code}{hint}: {}", detail.trim()));
+            let detail = detail.trim();
+            return Err(if detail.is_empty() {
+                format!("HTTP {code}{hint}")
+            } else {
+                format!("HTTP {code}{hint}: {detail}")
+            });
         }
         Err(e) => return Err(e.to_string()),
     };
@@ -456,6 +461,33 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// The bytes at `url` (a plain GET, no sign-in). Used to fetch the engine files an offline
+/// interactive report carries from the Davilize site.
+pub fn download(url: &str) -> Result<Vec<u8>, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(120))
+        .build();
+    let response = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("cannot download {url}: {e}"))?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(response.into_reader(), 200 << 20),
+        &mut bytes,
+    )
+    .map_err(|e| format!("cannot download {url}: {e}"))?;
+    Ok(bytes)
+}
+
+/// The engine files for an offline interactive report, from the Davilize site at `site`.
+pub fn download_assets(site: &str, paths: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+    paths
+        .iter()
+        .map(|p| download(&format!("{site}{p}")))
+        .collect()
 }
 
 #[cfg(test)]

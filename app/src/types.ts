@@ -113,8 +113,23 @@ export interface Visual {
 
 export type Source =
   | { name: string; type: "file"; path: string; format: "csv" | "parquet" | "arrow" | "json" | "xlsx" | "geo" }
-  | { name: string; type: "database"; kind: "sqlite" | "postgres" | "mysql"; connection: string }
+  | DatabaseSource
   | WebSource;
+
+export type DbKind = "sqlite" | "postgres" | "mysql";
+export type DatabaseSource = { name: string; type: "database"; kind: DbKind; connection: string };
+
+/** A database connection whose connection string is saved in the keychain. */
+export interface SavedConnection {
+  name: string;
+  kind: DbKind;
+}
+
+/** A database connected by Add → Database: the source to add and the tables it offers. */
+export interface ConnectedDatabase {
+  source: DatabaseSource;
+  tables: string[];
+}
 
 /** How a web source signs in. Secrets are never in the report (see docs/reports.md). */
 export type WebAuth =

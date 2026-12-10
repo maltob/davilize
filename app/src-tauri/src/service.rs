@@ -10,7 +10,7 @@ use duckdb::arrow::array::Array;
 use duckdb::arrow::record_batch::RecordBatch;
 use duckdb::arrow::util::display::array_value_to_string;
 use dv_core::{
-    Dashboard, Dataset, Filter, ParamValues, Parameter, Report, Source, SourceKind, Visual,
+    Dashboard, Dataset, DbKind, Filter, ParamValues, Parameter, Report, Source, SourceKind, Visual,
 };
 use dv_engine::sql::quote_ident;
 use dv_engine::{ColumnInfo, Engine, OutputFormat, compile_visual, infer_format};
@@ -102,6 +102,11 @@ pub enum ExportFormat {
     Pbip,
     /// Power BI Desktop file.
     Pbix,
+    /// Interactive report: one HTML page with the report and its data, which runs in a browser
+    /// and loads its engine from the Davilize site.
+    Interactive,
+    /// The interactive report with the engine inside it (downloaded from the site on export).
+    InteractiveOffline,
 }
 
 impl ExportFormat {
@@ -129,6 +134,8 @@ impl ExportFormat {
             "pdf" => Ok(ExportFormat::Pdf),
             "xlsx" => Ok(ExportFormat::Xlsx),
             "csv" => Ok(ExportFormat::Csv),
+            "interactive" => Ok(ExportFormat::Interactive),
+            "interactive-offline" => Ok(ExportFormat::InteractiveOffline),
             other => Err(ApiError::invalid(format!(
                 "unknown export format '{other}'"
             ))),
@@ -346,6 +353,46 @@ pub fn add_data_files(
 
 /// Adds a web source (and a dataset over it) to the open report. `source.name` is a wish:
 /// it is made unique against `taken`, as file names are.
+/// Turns a failure to read a new web source into what the dialog shows. A server that refuses
+/// the saved secret (HTTP 401 or 403) asks for the secret again, so a wrong or expired one can
+/// be replaced; other read errors name the source as the person typed it, not its internal name.
+fn web_add_error(source: &Source, wanted: &str, err: dv_engine::EngineError) -> ApiError {
+    let dv_engine::EngineError::Web { reason, .. } = &err else {
+        return err.into();
+    };
+    if let SourceKind::Web {
+        auth,
+        connection: Some(connection),
+        ..
+    } = &source.kind
+    {
+        let secret = match auth {
+            dv_core::web::WebAuth::Basic => Some("basic"),
+            dv_core::web::WebAuth::Bearer => Some("bearer"),
+            dv_core::web::WebAuth::ApiKey { .. } => Some("api_key"),
+            _ => None,
+        };
+        if let Some(secret) = secret
+            && (reason.starts_with("HTTP 401") || reason.starts_with("HTTP 403"))
+        {
+            let env = dv_engine::connection_env_var(connection)
+                .map(|var| format!(" (or the environment variable {var})"))
+                .unwrap_or_default();
+            return ApiError::credentials(
+                connection,
+                secret,
+                format!(
+                    "The server refused the saved sign-in for {connection}{env}. Enter it again."
+                ),
+            );
+        }
+    }
+    ApiError::new(
+        "source",
+        format!("cannot read web source '{wanted}': {reason}"),
+    )
+}
+
 pub fn add_web_source(
     engine: &Engine,
     taken: &[String],
@@ -374,7 +421,9 @@ pub fn add_web_source(
         dv_core::web::check_source(&wanted, url, *format, paging.as_ref())
             .map_err(ApiError::invalid)?;
     }
-    engine.register_source(&source, Path::new(""))?;
+    engine
+        .register_source(&source, Path::new(""))
+        .map_err(|e| web_add_error(&source, &wanted, e))?;
     let dataset = Dataset {
         name: name.clone(),
         source: source.name.clone(),
@@ -391,6 +440,94 @@ pub fn add_web_source(
     })
 }
 
+/// A database connected for the Add database dialog: the source to add and its tables.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConnectedDatabase {
+    pub source: Source,
+    pub tables: Vec<String>,
+}
+
+/// Connects to a database and lists its tables. `name` is a wish, made unique against
+/// `taken`; the connection string is looked up (environment, then keychain) under the name
+/// as given, so a missing one fails with the error that opens the sign-in dialog.
+pub fn connect_database(
+    engine: &Engine,
+    taken: &[String],
+    kind: DbKind,
+    name: &str,
+) -> Result<ConnectedDatabase, ApiError> {
+    let taken: HashSet<String> = taken.iter().cloned().collect();
+    let base = relation_base(name);
+    let source = Source {
+        name: unique_relation(&base, &taken),
+        kind: SourceKind::Database {
+            kind,
+            connection: base,
+        },
+    };
+    engine.register_source(&source, Path::new(""))?;
+    let tables = engine.database_tables(&source.name)?;
+    if tables.is_empty() {
+        return Err(ApiError::invalid(format!(
+            "the database '{}' has no tables",
+            source.name
+        )));
+    }
+    Ok(ConnectedDatabase { source, tables })
+}
+
+/// Adds a dataset over each of `tables` of a database source that [`connect_database`]
+/// registered. Dataset names are `<source>_<table>`, made unique against `taken`.
+pub fn add_database_tables(
+    engine: &Engine,
+    taken: &[String],
+    source: &Source,
+    tables: &[String],
+) -> Result<Vec<AddedDataset>, ApiError> {
+    if !matches!(source.kind, SourceKind::Database { .. }) {
+        return Err(ApiError::invalid(format!(
+            "'{}' is not a database source",
+            source.name
+        )));
+    }
+    if tables.is_empty() {
+        return Err(ApiError::invalid("choose at least one table"));
+    }
+    let known = engine.database_tables(&source.name)?;
+    let mut taken: HashSet<String> = taken.iter().cloned().collect();
+    taken.insert(source.name.clone());
+    let mut added = Vec::new();
+    for table in tables {
+        if !known.contains(table) {
+            return Err(ApiError::invalid(format!(
+                "the database '{}' has no table '{table}'",
+                source.name
+            )));
+        }
+        let name = unique_relation(&relation_base(&format!("{}_{table}", source.name)), &taken);
+        taken.insert(name.clone());
+        let dataset = Dataset {
+            name: name.clone(),
+            source: source.name.clone(),
+            sql: Some(format!(
+                "SELECT * FROM {}.{}",
+                quote_ident(&source.name),
+                quote_ident(table)
+            )),
+            joins: Vec::new(),
+            calculated_fields: Vec::new(),
+        };
+        engine.register_dataset(&dataset)?;
+        let columns = column_views(engine.schema(&name)?);
+        added.push(AddedDataset {
+            source: source.clone(),
+            dataset,
+            columns,
+        });
+    }
+    Ok(added)
+}
+
 /// Opens a `.dvz` file in a fresh engine. Relative source paths resolve against the report's folder.
 pub fn open_report(path: &Path) -> Result<(Engine, OpenedReport), ApiError> {
     let mut report = Report::load(path)?;
@@ -404,6 +541,16 @@ pub fn open_report(path: &Path) -> Result<(Engine, OpenedReport), ApiError> {
             *file = base.join(&*file);
         }
     }
+    reload_report(report, &path.display().to_string(), base)
+}
+
+/// Reads every source of `report` again in a fresh engine: files that changed on disk, web
+/// sources and databases come back with their current rows. `base` resolves relative paths.
+pub fn reload_report(
+    report: Report,
+    shown_path: &str,
+    base: &Path,
+) -> Result<(Engine, OpenedReport), ApiError> {
     let engine = Engine::new()?;
     engine.register_report(&report, base)?;
     let mut datasets = Vec::new();
@@ -415,7 +562,7 @@ pub fn open_report(path: &Path) -> Result<(Engine, OpenedReport), ApiError> {
     }
     let opened = OpenedReport {
         report,
-        path: path.display().to_string(),
+        path: shown_path.to_string(),
         datasets,
     };
     Ok((engine, opened))
@@ -852,6 +999,30 @@ pub fn export_report_with(
                 write_file(&path, &bytes)?;
                 files.push(path.display().to_string());
             }
+        }
+        ExportFormat::Interactive | ExportFormat::InteractiveOffline => {
+            let assets = if format == ExportFormat::InteractiveOffline {
+                let paths: Vec<&str> = dv_render::interactive::INLINE_ASSETS
+                    .iter()
+                    .map(|(_, p)| *p)
+                    .collect();
+                Some(
+                    dv_engine::web::download_assets(dv_render::interactive::SITE, &paths).map_err(|e| {
+                        ApiError::new("output", format!("{e}. An offline report needs internet once, to fetch the engine"))
+                    })?,
+                )
+            } else {
+                None
+            };
+            let page = dv_render::interactive::build(
+                report,
+                |sql| engine.query(sql).map_err(|e| e.to_string()),
+                assets.as_deref(),
+            )
+            .map_err(|e| ApiError::new("output", e))?;
+            let path = dir.join(format!("{stem}.html"));
+            write_file(&path, page.as_bytes())?;
+            files.push(path.display().to_string());
         }
         ExportFormat::Html => {
             // With dashboards, the page is one grid per dashboard (as the CLI writes it).

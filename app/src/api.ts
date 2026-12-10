@@ -5,7 +5,10 @@ import type {
   AddedDataset,
   ApiError,
   ColumnView,
+  ConnectedDatabase,
+  DatabaseSource,
   Dataset,
+  DbKind,
   ExportSummary,
   Filter,
   ImportedReport,
@@ -16,6 +19,7 @@ import type {
   QueryTable,
   RenderedVisual,
   Report,
+  SavedConnection,
   Visual,
 } from "./types";
 import { isWeb } from "./web/platform";
@@ -43,6 +47,8 @@ const tauriApi = {
   addDataFiles: (existingNames: string[], paths: string[]) =>
     invoke<AddedDataset[]>("add_data_files", { existingNames, paths }),
   openReport: (path: string) => invoke<OpenedReport>("open_report", { path }),
+  /** Reads the open report's data again: changed files, web sources and databases. */
+  refreshReport: (report: Report, path: string | null) => invoke<OpenedReport>("refresh_report", { report, path }),
   /** Converts a Tableau or Power BI file to a `.dvz` saved next to it, and opens that report. */
   importReport: (path: string) => invoke<ImportedReport>("import_report", { path }),
   saveReport: (path: string, report: Report) => invoke<Report>("save_report", { path, report }),
@@ -71,6 +77,14 @@ const tauriApi = {
   /** Reads a web source and adds it, with a dataset over it, to the open report. */
   addWebSource: (existingNames: string[], source: Source) =>
     invoke<AddedDataset>("add_web_source", { existingNames, source }),
+  /** Connects to a database (desktop only) and lists its tables; rejects with `credentials` when no connection string is saved. */
+  connectDatabase: (existingNames: string[], kind: DbKind, name: string) =>
+    invoke<ConnectedDatabase>("connect_database", { existingNames, kind, name }),
+  /** Database connections whose connection string is saved in the keychain. */
+  databaseConnections: () => invoke<SavedConnection[]>("database_connections"),
+  /** Adds a dataset over each chosen table of a connected database. */
+  addDatabaseTables: (existingNames: string[], source: DatabaseSource, tables: string[]) =>
+    invoke<AddedDataset[]>("add_database_tables", { existingNames, source, tables }),
   /** Keeps a connection's secret in the keychain (desktop only). */
   saveCredential: (connection: string, secret: string) => invoke<void>("save_credential", { connection, secret }),
   forgetCredential: (connection: string) => invoke<void>("forget_credential", { connection }),

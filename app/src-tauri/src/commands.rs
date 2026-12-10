@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dv_core::{Dataset, Filter, Parameter, Report, Source, Visual};
+use dv_core::{Dataset, DbKind, Filter, Parameter, Report, Source, Visual};
 use tauri::State;
 
 use crate::error::ApiError;
 use crate::service::{
-    self, AddedDataset, ColumnView, ExportFormat, ExportSummary, ImportedReport, OpenedReport,
-    QueryTable, RenderedVisual,
+    self, AddedDataset, ColumnView, ConnectedDatabase, ExportFormat, ExportSummary, ImportedReport,
+    OpenedReport, QueryTable, RenderedVisual,
 };
 use crate::state::AppState;
 
@@ -51,6 +51,29 @@ pub async fn open_report(state: Shared<'_>, path: String) -> Result<OpenedReport
     let state = state.inner().clone();
     blocking(move || {
         let (engine, opened) = service::open_report(Path::new(&path))?;
+        state.replace_engine(engine)?;
+        Ok(opened)
+    })
+    .await
+}
+
+/// Reads the open report's data again (files changed on disk, web sources, databases).
+/// `path` is the report's file, if saved, for resolving relative source paths.
+#[tauri::command]
+pub async fn refresh_report(
+    state: Shared<'_>,
+    report: Report,
+    path: Option<String>,
+) -> Result<OpenedReport, ApiError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let base = path
+            .as_deref()
+            .and_then(|p| Path::new(p).parent())
+            .unwrap_or_else(|| Path::new(""))
+            .to_path_buf();
+        let shown = path.unwrap_or_default();
+        let (engine, opened) = service::reload_report(report, &shown, &base)?;
         state.replace_engine(engine)?;
         Ok(opened)
     })
@@ -257,6 +280,48 @@ pub async fn add_web_source(
     blocking(move || {
         let engine = state.lock_engine()?;
         service::add_web_source(&engine, &existing_names, source)
+    })
+    .await
+}
+
+/// Connects to a Postgres or MySQL/MariaDB database and lists its tables, for Add → Database.
+#[tauri::command]
+pub async fn connect_database(
+    state: Shared<'_>,
+    existing_names: Vec<String>,
+    kind: DbKind,
+    name: String,
+) -> Result<ConnectedDatabase, ApiError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let engine = state.lock_engine()?;
+        let connected = service::connect_database(&engine, &existing_names, kind, &name)?;
+        if let dv_core::SourceKind::Database { connection, .. } = &connected.source.kind {
+            crate::credentials::remember_connection(connection);
+        }
+        Ok(connected)
+    })
+    .await
+}
+
+/// The saved database connections, for Add → Database to offer.
+#[tauri::command]
+pub async fn database_connections() -> Result<Vec<crate::credentials::SavedConnection>, ApiError> {
+    blocking(|| Ok(crate::credentials::database_connections())).await
+}
+
+/// Adds a dataset over each chosen table of a database that `connect_database` connected.
+#[tauri::command]
+pub async fn add_database_tables(
+    state: Shared<'_>,
+    existing_names: Vec<String>,
+    source: Source,
+    tables: Vec<String>,
+) -> Result<Vec<AddedDataset>, ApiError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let engine = state.lock_engine()?;
+        service::add_database_tables(&engine, &existing_names, &source, &tables)
     })
     .await
 }

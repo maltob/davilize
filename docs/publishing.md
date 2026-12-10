@@ -21,6 +21,21 @@ implied by `--format`). It is uploaded last.
 `--dry-run` runs the refresh and prints the files with sizes and short digests, in
 upload order. It does not connect to the target.
 
+## Interactive reports
+
+An interactive report is one HTML file that opens the report in a browser: its dashboards, parameter values, filters and click-to-filter all work, with no server. Make one with **Export > Interactive report** in the app, or:
+
+```
+davilize export report.dvz --format interactive --out report.html
+davilize export report.dvz --format interactive --offline --out report.html
+```
+
+- **What the file holds.** The report and its data, compressed. File and web sources are carried as the rows they read. A dataset over a database is carried as its rows (its calculated fields are computed again in the page), because a page cannot reach a database. Files read from a URL stay URLs and are read by the page when it opens. No secret is ever written.
+- **Default.** A small file that loads the engine (DuckDB-Wasm and the Davilize module) from https://maltob.github.io/davilize/ when opened, so it needs an internet connection.
+- **Offline** (`--offline`, or "Interactive report, offline"). The engine is packed into the file, about 20 MB, and the page makes no network requests. The engine files are downloaded from the site once, at export time; the CLI's `--viewer-dir DIR` reads them from a local web build instead.
+
+Changes made in the page (filters, parameter values) are not saved back to the file.
+
 ## Targets
 
 | Target | Example | Notes |

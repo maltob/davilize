@@ -110,6 +110,80 @@ pub fn save_report(report_json: &str) -> String {
     })
 }
 
+/// What an interactive report carries (see `dv_render::interactive`):
+/// `{"report": {...}, "tables": [{"name", "sql"}]}`, where each table's rows are what its SQL
+/// returns in the engine that has the report open.
+#[wasm_bindgen]
+pub fn interactive_plan(report_json: &str) -> String {
+    respond(|| {
+        let report: Report = parse("report", report_json)?;
+        let plan = dv_render::interactive::plan(&report);
+        let tables: Vec<Value> = plan
+            .tables
+            .iter()
+            .map(|t| json!({ "name": t.name, "sql": dv_render::interactive::table_sql(t) }))
+            .collect();
+        Ok(json!({ "report": plan.report, "tables": tables }))
+    })
+}
+
+/// Splits `bytes` into the parts whose lengths `lengths_json` lists.
+fn split_parts<'a>(bytes: &'a [u8], lengths_json: &str) -> Result<Vec<&'a [u8]>, String> {
+    let lengths: Vec<usize> = parse("lengths", lengths_json)?;
+    let mut parts = Vec::with_capacity(lengths.len());
+    let mut offset = 0;
+    for n in lengths {
+        let part = bytes
+            .get(offset..offset + n)
+            .ok_or("the parts are longer than the bytes")?;
+        parts.push(part);
+        offset += n;
+    }
+    Ok(parts)
+}
+
+/// The interactive report page: `{"html": "..."}`. `report_json` is the planned report, and
+/// `tables` holds each planned table's Arrow IPC stream, in the order of `names_json`. With
+/// `site` set the page loads the engine from it; otherwise `assets` holds the files of
+/// `dv_render::interactive::INLINE_ASSETS`, in that order, and the page carries them.
+#[wasm_bindgen]
+pub fn interactive_page(
+    report_json: &str,
+    names_json: &str,
+    tables: &[u8],
+    lengths_json: &str,
+    site: Option<String>,
+    assets: &[u8],
+    asset_lengths_json: &str,
+) -> String {
+    use dv_render::interactive::{INLINE_ASSETS, Viewer, page};
+    respond(|| {
+        let report: Report = parse("report", report_json)?;
+        let names: Vec<String> = parse("names", names_json)?;
+        let parts = split_parts(tables, lengths_json)?;
+        if parts.len() != names.len() {
+            return Err("one table is needed for each name".into());
+        }
+        let tables: Vec<(String, Vec<u8>)> = names
+            .into_iter()
+            .zip(parts.into_iter().map(<[u8]>::to_vec))
+            .collect();
+        let html = match site {
+            Some(site) => page(&report, &tables, &Viewer::Site(&site)),
+            None => {
+                let files = split_parts(assets, asset_lengths_json)?;
+                if files.len() != INLINE_ASSETS.len() {
+                    return Err("one file is needed for each engine asset".into());
+                }
+                let named: Vec<(&str, &[u8])> =
+                    INLINE_ASSETS.iter().map(|(n, _)| *n).zip(files).collect();
+                page(&report, &tables, &Viewer::Inline(&named))
+            }
+        };
+        Ok(json!({ "html": html }))
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Datasets
 // ---------------------------------------------------------------------------

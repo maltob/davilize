@@ -367,6 +367,20 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
+/// Formats a file source may read from a URL (DuckDB reads Parquet in byte ranges, so only
+/// the parts a query needs are downloaded).
+pub const REMOTE_FORMATS: [FileFormat; 3] =
+    [FileFormat::Parquet, FileFormat::Csv, FileFormat::Json];
+
+/// A file source's path when it is a URL (`http://`, `https://` or `s3://`) rather than a file
+/// on disk.
+pub fn remote_url(path: &std::path::Path) -> Option<&str> {
+    let text = path.to_str()?;
+    let lower = text.get(..8).unwrap_or(text).to_ascii_lowercase();
+    (lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("s3://"))
+        .then_some(text)
+}
+
 impl Source {
     /// The connection reference that holds a source's secret: a database's `connection`, or
     /// a signed-in web source's `connection` (its own name by default). `None` when it needs

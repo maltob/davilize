@@ -29,6 +29,7 @@ import {
   type Rect,
 } from "../layout";
 import { dashboardColumns, withDashboardFilters } from "../model";
+import { applyClick, describeSelections, filtersFor, highlightSpec, picksFromDatum, type Pick, type Selections } from "../crossfilter";
 import type {
   ColumnView,
   Dashboard,
@@ -321,7 +322,7 @@ function fitToCard(
   return next;
 }
 
-function DashboardEditor({
+export function DashboardEditor({
   report,
   dashboard,
   mode,
@@ -344,6 +345,8 @@ function DashboardEditor({
   const [selectedVisual, setSelectedVisual] = useState<string | null>(null);
   // Cards shown as a table instead of a chart, by visual id.
   const [tableCards, setTableCards] = useState<Record<string, boolean>>({});
+  // What each chart has picked by clicking (Preview only): it filters the other charts.
+  const [selections, setSelections] = useState<Selections>({});
   const trayRef = useRef<HTMLElement>(null);
 
   const setGesture = (next: Gesture | null) => {
@@ -384,11 +387,13 @@ function DashboardEditor({
     };
   }, [dragging]);
 
-  // Leaving Edit mode drops any pending removal or drag.
+  // Leaving Edit mode drops any pending removal or drag; entering it drops click selections.
   useEffect(() => {
     if (!editing) {
       setPendingRemove(null);
       setGesture(null);
+    } else {
+      setSelections({});
     }
     // setGesture only wraps a state setter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -591,6 +596,13 @@ function DashboardEditor({
       : null;
 
   const filters: Filter[] = dashboard.filters ?? [];
+  const picked = describeSelections(selections, titleOf);
+  const pick = (visual: Visual, datum: Record<string, unknown> | null, additive: boolean) => {
+    const next = applyClick(selections, visual.id, picksFromDatum(visual, datum), additive);
+    setSelections(next);
+    const lines = describeSelections(next, titleOf);
+    announce(lines.length === 0 ? "No chart selections. Every chart shows all its data." : `Filtering by ${lines.join("; ")}`);
+  };
   const fieldColumns = dashboardColumns(report, dashboard, schemas);
 
   const sharedFilters = (
@@ -659,6 +671,31 @@ function DashboardEditor({
         <p role="status" aria-live="polite" className="sr-only">
           {announcement}
         </p>
+        {!editing && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 text-sm" aria-label="Chart selections" role="group">
+            {picked.length === 0 ? (
+              <span className="text-xs text-muted">Click a bar, point or slice to filter the other charts. Ctrl-click to pick more.</span>
+            ) : (
+              <>
+                {picked.map((line) => (
+                  <span key={line} className="rounded-full border border-accent bg-accent/10 px-2 py-0.5 text-xs">
+                    {line}
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  className={smallButton}
+                  onClick={() => {
+                    setSelections({});
+                    announce("Selections cleared. Every chart shows all its data.");
+                  }}
+                >
+                  Clear selections
+                </button>
+              </>
+            )}
+          </div>
+        )}
         <div
           role="region"
           aria-label="Dashboard canvas"
@@ -784,7 +821,9 @@ function DashboardEditor({
                       parameters={report.parameters}
                       values={values}
                       blocked={blocked}
-                      filters={filters}
+                      filters={editing ? filters : filtersFor(item.visual, filters, selections)}
+                      onPick={editing ? undefined : (datum, additive) => pick(visual, datum, additive)}
+                      picks={editing ? undefined : selections[item.visual]}
                       showTable={tableCards[item.visual] === true}
                       fallbackHeight={Math.max(72, Math.floor(box.height - CARD_CHROME_PX))}
                     />
@@ -1153,6 +1192,8 @@ function CardBody({
   values,
   blocked,
   filters,
+  onPick,
+  picks,
   showTable,
   fallbackHeight,
 }: {
@@ -1161,6 +1202,8 @@ function CardBody({
   values: Record<string, string>;
   blocked: boolean;
   filters: Filter[];
+  onPick?: (datum: Record<string, unknown> | null, additive: boolean) => void;
+  picks?: Pick[];
   showTable: boolean;
   fallbackHeight: number;
 }) {
@@ -1175,6 +1218,8 @@ function CardBody({
         values={values}
         blocked={blocked}
         filters={filters}
+        onPick={onPick}
+        picks={picks}
         showTable={showTable}
         height={height}
       />
@@ -1189,6 +1234,8 @@ function CardPreview({
   values,
   blocked,
   filters,
+  onPick,
+  picks,
   showTable,
   height,
 }: {
@@ -1197,16 +1244,18 @@ function CardPreview({
   values: Record<string, string>;
   blocked: boolean;
   filters: Filter[];
+  onPick?: (datum: Record<string, unknown> | null, additive: boolean) => void;
+  picks?: Pick[];
   showTable: boolean;
   height: number;
 }) {
   const state = useRender(visual, 0, parameters, values, blocked, filters);
   const spec = useMemo(
-    () => (state.result ? fitToCard(state.result.spec, height) : null),
-    [state.result, height],
+    () => (state.result ? highlightSpec(fitToCard(state.result.spec, height), picks) : null),
+    [state.result, height, picks],
   );
   // No caption: the card's heading already shows the visual's title.
-  if (spec) return <ChartView spec={spec} showTable={showTable} />;
+  if (spec) return <ChartView spec={spec} showTable={showTable} onPick={onPick} />;
   if (state.error && state.error.kind !== "cancelled") {
     return (
       <p role="alert" className="break-words text-sm text-danger">

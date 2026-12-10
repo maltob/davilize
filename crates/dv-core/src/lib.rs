@@ -20,7 +20,8 @@ pub use model::{
     DASHBOARD_MIN_COLUMNS, DASHBOARD_MIN_ROW_HEIGHT, Dashboard, DashboardItem, Dataset, DbKind,
     Encodings, FileFormat, Filter, FilterOp, FilterScope, Join, JoinKey, JoinKind, KeyMatch,
     LegendPosition, Limit, Measure, Orientation, ParamRef, ParamType, Parameter, Projection,
-    REPORT_VERSION, Report, Sort, SortDirection, Source, SourceKind, Stack, Visual,
+    REMOTE_FORMATS, REPORT_VERSION, Report, Sort, SortDirection, Source, SourceKind, Stack, Visual,
+    remote_url,
 };
 pub use params::{ParamValues, bind_visual, param_ref, parse_date, resolve_parameters};
 pub use schedule::{
