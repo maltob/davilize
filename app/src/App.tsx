@@ -1138,7 +1138,7 @@ export default function App() {
             active={activeDataset}
             busy={busy !== null}
             onSelect={selectDataset}
-            onAddFiles={addFiles}
+            onAddFiles={() => addFiles()}
             onAddWeb={() => setWebDialog(true)}
             onAddFolder={isWeb && canLinkFolder() ? addFolder : undefined}
             onAddDatabase={isWeb ? undefined : () => setDatabaseDialog(true)}
@@ -1184,10 +1184,10 @@ export default function App() {
               !draft ? (
                 <div className="flex min-h-0 flex-1 overflow-y-auto">
                   {report.datasets.length > 0 ? (
-                    <EmptyState hasData onAddFiles={addFiles} />
+                    <EmptyState hasData onAddFiles={() => addFiles()} />
                   ) : (
                     <Welcome
-                      onOpenData={addFiles}
+                      onOpenData={() => addFiles()}
                       onOpenReport={openReport}
                       onOpenSample={openSample}
                       onOpenStored={openReportAt}
