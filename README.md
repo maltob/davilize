@@ -96,13 +96,13 @@ cd app && npx tsc --noEmit && npm run test:layout && npm run build
 
 ## Status
 
-Verified: the Rust test suite, the CLI, HTML export and the desktop app on Windows, including the dashboard editor.
+Verified: the Rust test suite, the CLI, HTML export and the desktop app on Windows, including the dashboard editor; the web version in Chromium, including interactive reports and click to filter; PostgreSQL, MySQL and MariaDB against live servers (in Docker); and Power BI exports opened in Power BI Desktop, with query results matching Davilize's.
 
 CI runs the tests, clippy and the format check on Windows, macOS and Linux. A separate workflow builds the CLI and unsigned desktop installers (`.msi`, `.exe`, `.dmg`, `.deb`, `.rpm`, AppImage) on all three, as downloadable workflow artifacts. There are no signed or released installers and no auto-update yet.
 
-Not yet verified: the installers and the app on macOS and Linux, publishing to a real S3 service or a live SFTP server, PostgreSQL against a live server, and Tableau and Power BI exports opened in the real applications.
+Not yet verified: the installers and the app on macOS and Linux, publishing to a real S3 service or a live SFTP server, and Tableau exports opened in Tableau Desktop.
 
-Not built yet: multi-user features, a Python bridge, and more connectors (MySQL, Snowflake, BigQuery, Azure Blob, GCS).
+Not built yet: multi-user features, a Python bridge, and more connectors (Snowflake, BigQuery, Azure Blob, GCS).
 
 ## Web version
 

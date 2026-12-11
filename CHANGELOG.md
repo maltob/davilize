@@ -2,7 +2,7 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
-## Unreleased
+## 0.6.0 (2026-12-11)
 
 ### Added
 - Interactive reports: one HTML file that opens the report in a browser with its dashboards, parameters and filters working. **Export > Interactive report** in the app, or `davilize export --format interactive`. By default the file loads the engine from the Davilize site; `--offline` (or "Interactive report, offline") packs it in, about 20 MB, and the page then makes no network requests. Database datasets are carried as their rows; no secret is written.

@@ -839,3 +839,94 @@ test("the app works offline after the first visit", async ({ page, context }) =>
   await expect(page).toHaveTitle(/Sample sales - Davilize/);
   await expect(firstChart(page)).toContainText("West");
 });
+
+/** Clicks the first bar of the first chart on the page. */
+async function clickFirstBar(page: Page) {
+  const bar = page.locator(".vega-embed svg .mark-rect path").first();
+  await expect(bar).toBeVisible();
+  await bar.click();
+}
+
+test("clicking a bar on a dashboard filters the other charts", async ({ page }) => {
+  await page.getByRole("button", { name: "Try the sample report" }).click();
+  await expect(page).toHaveTitle(/Sample sales - Davilize/);
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  await page.getByRole("button", { name: "Add Revenue by region to dashboard" }).click();
+  await page.getByRole("button", { name: "Add Revenue by product and region to dashboard" }).click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+
+  const selections = page.getByRole("group", { name: "Chart selections" });
+  await expect(selections).toContainText("Click a bar");
+  await clickFirstBar(page);
+  await expect(selections).toContainText(/region is/);
+  await selections.getByRole("button", { name: "Clear selections" }).click();
+  await expect(selections).toContainText("Click a bar");
+});
+
+test("an offline interactive report opens on its own and filters on click", async ({ page }) => {
+  await page.getByRole("button", { name: "Try the sample report" }).click();
+  await expect(page).toHaveTitle(/Sample sales - Davilize/);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("menuitem", { name: /Interactive report, offline/ }).click(),
+  ]);
+  const html = readFileSync(await download.path());
+  expect(download.suggestedFilename()).toMatch(/\.html$/);
+  expect(html.toString("utf8")).not.toMatch(/password/i);
+
+  // Served from an address of its own, as if opened from disk: everything it needs is inside it.
+  await page.route("http://report.test/report.html", (route) => route.fulfill({ body: html, contentType: "text/html" }));
+  await page.goto("http://report.test/report.html");
+  await expect(page).toHaveTitle("Sample sales");
+  const selections = page.getByRole("group", { name: "Chart selections" });
+  await expect(selections).toContainText("Click a bar");
+  await clickFirstBar(page);
+  await expect(selections).toContainText(/region is/);
+});
+
+test("a linked folder adds its data files, and Refresh data reads them again", async ({ page }) => {
+  // The folder picker is not available to tests: a folder in the origin private file system stands in.
+  await page.evaluate(async (csv) => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("linked-test", { create: true });
+    for (const [name, text] of [["sales.csv", csv], ["notes.txt", "not data"]]) {
+      const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      await writable.write(text);
+      await writable.close();
+    }
+    (window as unknown as { showDirectoryPicker: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker = async () => dir;
+  }, readFileSync(example("sample.csv"), "utf8"));
+  // Re-render so the Add menu sees the picker.
+  await page.getByRole("button", { name: "Try the sample report" }).click();
+  await expect(page).toHaveTitle(/Sample sales - Davilize/);
+
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Linked folder…" }).click();
+  await expect(page.locator("#dataset-picker")).toContainText("sales");
+  await expect(page.locator("#dataset-picker")).not.toContainText("notes");
+
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Refresh data" }).click();
+  await expect(page.getByText("Data refreshed")).toBeVisible();
+});
+
+test("a data file on the web is read from its URL", async ({ page }) => {
+  const csv = readFileSync(example("sample.csv"));
+  await page.route("https://files.example.test/**", (route) =>
+    route.fulfill({ body: csv, contentType: "text/csv", headers: { "access-control-allow-origin": "*" } }),
+  );
+  await page.getByRole("button", { name: "Try the sample report" }).click();
+  await expect(page).toHaveTitle(/Sample sales - Davilize/);
+
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Web data…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add web data" });
+  await dialog.getByLabel("Name").fill("remote_sales");
+  await dialog.getByLabel("URL").fill("https://files.example.test/sales.csv");
+  await dialog.getByLabel("Returns").selectOption("file");
+  await dialog.getByLabel("File type").selectOption("csv");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Added remote_sales")).toBeVisible();
+});

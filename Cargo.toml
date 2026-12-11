@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/dv-core", "crates/dv-sql", "crates/dv-engine", "crates/dv-render", "crates/dv-publish", "crates/dv-interop", "crates/dv-cli", "crates/dv-wasm", "app/src-tauri"]
 
 [workspace.package]
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
 publish = false
 
