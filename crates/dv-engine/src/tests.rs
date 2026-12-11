@@ -812,7 +812,7 @@ fn serve_dir(dir: std::path::PathBuf) -> String {
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut stream = stream;
-                loop {
+                {
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 {
                         return;
@@ -839,9 +839,10 @@ fn serve_dir(dir: std::path::PathBuf) -> String {
                         }
                     }
                     let Ok(body) = fs::read(dir.join(&path)) else {
-                        let _ = stream
-                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
-                        continue;
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        return;
                     };
                     let (status, slice) = match range {
                         Some((a, b)) => {
@@ -851,8 +852,12 @@ fn serve_dir(dir: std::path::PathBuf) -> String {
                         None => ("200 OK", &body[..]),
                     };
                     let mut head = format!(
-                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n",
-                        slice.len()
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n\
+                         Content-Type: application/octet-stream\r\n\
+                         Last-Modified: Mon, 01 Jan 2024 00:00:00 GMT\r\n\
+                         ETag: \"{}\"\r\nConnection: close\r\n",
+                        slice.len(),
+                        body.len()
                     );
                     if let Some((a, _)) = range {
                         head += &format!(
@@ -866,6 +871,9 @@ fn serve_dir(dir: std::path::PathBuf) -> String {
                     if method != "HEAD" {
                         let _ = stream.write_all(slice);
                     }
+                    // One request per connection, as many real servers do: the client reconnects.
+                    let _ = stream.flush();
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
                 }
             });
         }
