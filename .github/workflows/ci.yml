@@ -57,7 +57,42 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
+        id: test
         run: cargo test --workspace
+
+      # A crash in native code ends the test run without naming the test. Run the desktop tests
+      # again under a debugger and report where it crashed as an annotation.
+      - name: Trace a crash in the desktop tests (Linux)
+        if: failure() && steps.test.outcome == 'failure' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set +e
+          sudo apt-get install -y gdb > /dev/null
+          bin=$(cargo test -p davilize-app --lib --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .profile.test == true) | .executable' | tail -n 1)
+          # The % and line break escapes are the workflow command format for a multi-line message.
+          report() {
+            local text
+            text=$(head -c 3500 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=$1::$text"
+          }
+          cd app/src-tauri
+          export DEBUGINFOD_URLS=
+          for run in $(seq 1 15); do
+            gdb -q -batch -ex 'handle SIGPIPE nostop noprint pass' -ex run -ex 'echo \nTRACE\n' \
+              -ex 'thread name' -ex 'bt 40' --args "$bin" > trace.txt 2>&1
+            if grep -q 'received signal SIGSEGV' trace.txt; then
+              cat trace.txt
+              sed -n '/^TRACE/,$p' trace.txt | cut -c 1-160 | report "Desktop tests crashed (run $run)"
+              break
+            fi
+          done
+          "$bin" --list --format terse 2> /dev/null | sed -n 's/: test$//p' | while read -r name; do
+            "$bin" --exact "$name" > one.txt 2>&1
+            code=$?
+            [ "$code" = 0 ] || tail -n 15 one.txt | report "$name fails on its own (exit $code)"
+          done
+          exit 0
 
       - name: CLI smoke test
         shell: bash
