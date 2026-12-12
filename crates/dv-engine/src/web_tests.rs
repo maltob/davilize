@@ -151,6 +151,20 @@ fn csv_pages_by_number_stop_at_an_empty_page() {
     assert_eq!(count(&engine, r#"SELECT sum(people) FROM "cities""#), 1067);
 }
 
+/// Saves `value` as the secret for `reference`, as the app's keychain would. Not an environment
+/// variable: tests run in parallel, and on Linux setting one while DuckDB's C++ code reads the
+/// environment on another thread can crash the process, whatever the variable is called.
+fn save_secret(reference: &str, value: &str) {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+    static SECRETS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
+    SECRETS
+        .lock()
+        .unwrap()
+        .insert(reference.to_string(), value.to_string());
+    crate::set_secret_store(|name| SECRETS.lock().unwrap().get(name).cloned());
+}
+
 #[test]
 fn secrets_sign_requests_and_stay_out_of_errors() {
     let (base, seen) = serve(|target| {
@@ -160,8 +174,7 @@ fn secrets_sign_requests_and_stay_out_of_errors() {
             (401, "no".to_string())
         }
     });
-    // SAFETY: a variable name no other test uses.
-    unsafe { std::env::set_var("DAVILIZE_CONN_DV_WEB_TEST_KEY", "s3cret-key") };
+    save_secret("dv-web-test-key", "s3cret-key");
     let mut source = web("keyed", format!("{base}/data"));
     if let SourceKind::Web {
         auth, connection, ..
@@ -178,7 +191,7 @@ fn secrets_sign_requests_and_stay_out_of_errors() {
     assert_eq!(count(&engine, r#"SELECT count(*) FROM "keyed""#), 1);
 
     // A bearer token is a header, and a refused one is reported without the token.
-    unsafe { std::env::set_var("DAVILIZE_CONN_DV_WEB_TEST_TOKEN", "tok-123") };
+    save_secret("dv-web-test-token", "tok-123");
     let mut bearer = web("bearer", format!("{base}/other"));
     if let SourceKind::Web {
         auth, connection, ..

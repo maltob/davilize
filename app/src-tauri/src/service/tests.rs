@@ -934,8 +934,22 @@ fn importing_an_unknown_file_is_an_invalid_error() {
     assert_eq!(err.kind, "invalid");
 }
 
+/// Saves `value` as the secret for `reference`, as the app's keychain would. Not an environment
+/// variable: tests run in parallel, and on Linux setting one while DuckDB's C++ code reads the
+/// environment on another thread can crash the process, whatever the variable is called.
+fn save_secret(reference: &str, value: &str) {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+    static SECRETS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
+    SECRETS
+        .lock()
+        .unwrap()
+        .insert(reference.to_string(), value.to_string());
+    dv_engine::set_secret_store(|name| SECRETS.lock().unwrap().get(name).cloned());
+}
+
 /// A SQLite file with an `orders` and a `customers` table, reached through the connection
-/// reference `reference` (set in the environment, as the CLI does).
+/// reference `reference`.
 fn sqlite_connection(dir: &Path, reference: &str) {
     let path = dir.join("shop.sqlite");
     let maker = duckdb::Connection::open_in_memory().unwrap();
@@ -963,9 +977,7 @@ fn sqlite_connection(dir: &Path, reference: &str) {
             path.to_string_lossy().replace('\'', "''")
         ))
         .expect("the SQLite fixture needs the DuckDB sqlite extension (network on first use)");
-    let var = dv_engine::connection_env_var(reference).unwrap();
-    // SAFETY: each test uses its own variable name, read only by that test.
-    unsafe { std::env::set_var(var, path) };
+    save_secret(reference, &path.to_string_lossy());
 }
 
 #[test]
@@ -1036,9 +1048,7 @@ fn a_refused_saved_token_asks_for_it_again() {
                 .write_all(b"HTTP/1.1 401 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         }
     });
-    let var = dv_engine::connection_env_var("svc_refused_token").unwrap();
-    // SAFETY: each test uses its own variable name, read only by that test.
-    unsafe { std::env::set_var(var, "wrong-token") };
+    save_secret("svc_refused_token", "wrong-token");
     let source = Source {
         name: "svc_refused_token".into(),
         kind: SourceKind::Web {
