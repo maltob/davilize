@@ -939,9 +939,23 @@ fn importing_an_unknown_file_is_an_invalid_error() {
 fn sqlite_connection(dir: &Path, reference: &str) {
     let path = dir.join("shop.sqlite");
     let maker = duckdb::Connection::open_in_memory().unwrap();
+    // Load before installing: on Windows, installing replaces the extension file, which fails
+    // while another test has it loaded. Two first installs can still race, so retry briefly.
+    let mut loaded = maker.execute_batch("LOAD sqlite");
+    for _ in 0..5 {
+        if loaded.is_ok() {
+            break;
+        }
+        loaded = maker.execute_batch("INSTALL sqlite; LOAD sqlite;");
+        if loaded.is_err() {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            loaded = maker.execute_batch("LOAD sqlite");
+        }
+    }
+    loaded.expect("the SQLite fixture needs the DuckDB sqlite extension (network on first use)");
     maker
         .execute_batch(&format!(
-            "INSTALL sqlite; LOAD sqlite; ATTACH '{}' AS fx (TYPE sqlite); \
+            "ATTACH '{}' AS fx (TYPE sqlite); \
              CREATE TABLE fx.orders (id INTEGER, units INTEGER); \
              INSERT INTO fx.orders VALUES (1, 3), (2, 5); \
              CREATE TABLE fx.customers (name VARCHAR); \
