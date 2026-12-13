@@ -881,6 +881,25 @@ fn serve_dir(dir: std::path::PathBuf) -> String {
     base
 }
 
+/// On Linux the SQLite extension is opened from this path before DuckDB loads it.
+#[test]
+fn an_installed_extension_is_found_by_its_alias() {
+    let conn = duckdb::Connection::open_in_memory().unwrap();
+    crate::load_or_install(&conn, "sqlite").unwrap();
+    let path = crate::installed_extension(&conn, "sqlite")
+        .unwrap()
+        .unwrap();
+    assert!(
+        path.ends_with("sqlite_scanner.duckdb_extension"),
+        "{path:?}"
+    );
+    assert!(
+        crate::installed_extension(&conn, "no_such_extension")
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[test]
 fn file_sources_read_from_a_url() {
     let dir = tempfile::tempdir().unwrap();

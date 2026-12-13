@@ -83,10 +83,71 @@ pub(crate) static EXTENSION_INSTALL: std::sync::Mutex<()> = std::sync::Mutex::ne
 /// auto-installs a missing extension, and two connections installing at once race on the same
 /// file in ~/.duckdb. On Windows the file also cannot be replaced while another connection has
 /// it loaded, so the losing rename fails with "Access is denied".
-pub(crate) fn load_or_install(conn: &Connection, name: &str) -> duckdb::Result<()> {
+///
+/// Every load of the SQLite extension should go through here: on Linux it needs
+/// [`bind_sqlite_to_itself`] first.
+pub fn load_or_install(conn: &Connection, name: &str) -> duckdb::Result<()> {
     let _one_at_a_time = EXTENSION_INSTALL.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "linux")]
+    if name == "sqlite" {
+        bind_sqlite_to_itself(conn)?;
+    }
     conn.execute_batch(&format!("LOAD {name}"))
         .or_else(|_| conn.execute_batch(&format!("INSTALL {name}; LOAD {name};")))
+}
+
+/// Makes the SQLite extension call its own copy of SQLite, by opening it with `RTLD_DEEPBIND`
+/// before DuckDB opens it. DuckDB's own open then reuses the library that is already there.
+///
+/// The extension exports its SQLite functions, so by default Linux resolves them to the first
+/// copy in the process. The desktop app has others (WebKit loads the system's, and the Power BI
+/// reader links one). A database opened by one version and closed by another crashes.
+#[cfg(target_os = "linux")]
+fn bind_sqlite_to_itself(conn: &Connection) -> duckdb::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    static BOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BOUND.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    let path = match installed_extension(conn, "sqlite")? {
+        Some(path) => path,
+        None => {
+            conn.execute_batch("INSTALL sqlite")?;
+            match installed_extension(conn, "sqlite")? {
+                Some(path) => path,
+                // DuckDB's LOAD reports what is wrong.
+                None => return Ok(()),
+            }
+        }
+    };
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return Ok(());
+    };
+    // SAFETY: `path` is a valid C string naming the library DuckDB is about to open itself. The
+    // handle is never closed, so the library stays loaded. On failure LOAD reports the error.
+    let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_DEEPBIND) };
+    BOUND.store(!handle.is_null(), std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+/// The file of an installed extension, by its name or an alias such as `sqlite`.
+#[cfg(any(target_os = "linux", test))]
+fn installed_extension(
+    conn: &Connection,
+    name: &str,
+) -> duckdb::Result<Option<std::path::PathBuf>> {
+    let mut stmt = conn.prepare(
+        "SELECT install_path FROM duckdb_extensions() \
+         WHERE installed AND (extension_name = ? OR list_contains(aliases, ?))",
+    )?;
+    let mut rows = stmt.query([name, name])?;
+    let path: Option<String> = match rows.next()? {
+        Some(row) => row.get(0)?,
+        None => None,
+    };
+    Ok(path
+        .map(Into::into)
+        .filter(|p: &std::path::PathBuf| p.is_file()))
 }
 
 impl Engine {
