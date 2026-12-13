@@ -794,6 +794,11 @@ class WebEngine {
     return this.textTable(w.search_query_sql(dataset, query, capped));
   }
 
+  /** The most common values of a column that contain `text`, with their number of rows. */
+  async columnValues(dataset: string, column: string, text: string, limit: number): Promise<QueryTable> {
+    return this.textTable((await wasm()).column_values_sql(dataset, column, text, limit));
+  }
+
   profileDataset(dataset: string): Promise<QueryTable> {
     return this.textTable(`SELECT * FROM (SUMMARIZE ${quote(dataset)})`);
   }

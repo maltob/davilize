@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -139,6 +139,14 @@ impl Report {
                     "visual '{}' references unknown dataset '{}'",
                     visual.id, visual.dataset
                 )));
+            }
+            for (field, format) in &visual.options.formats {
+                format.validate().map_err(|reason| {
+                    invalid(format!(
+                        "visual '{}', format of '{field}': {reason}",
+                        visual.id
+                    ))
+                })?;
             }
         }
 
@@ -664,6 +672,60 @@ pub struct ChartOptions {
     /// KPI gauge: the value at the end of the dial. Left out, a round number above the value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gauge_max: Option<f64>,
+    /// How numbers are written, by dataset column. A column's format applies to its values and
+    /// to their sum, average, minimum and maximum, not to a count of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub formats: BTreeMap<String, NumberFormat>,
+}
+
+/// How a field's numbers are written.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NumberFormat {
+    pub style: NumberStyle,
+    /// A currency's three-letter code (ISO 4217). Left out, US dollars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// Digits after the point. Left out, what suits the style.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<u8>,
+    /// Shorten large numbers: 1.2M for 1,234,567.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberStyle {
+    /// Thousands separated by commas.
+    #[default]
+    Number,
+    Currency,
+    /// A share, where 0.25 is 25%.
+    Percent,
+}
+
+impl NumberFormat {
+    /// Most digits after the point.
+    pub const MAX_DECIMALS: u8 = 6;
+
+    pub fn currency(&self) -> &str {
+        self.currency.as_deref().unwrap_or("USD")
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let code = self.currency();
+        if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
+            return Err(format!(
+                "currency '{code}' is not a three-letter code such as USD"
+            ));
+        }
+        match self.decimals {
+            Some(d) if d > Self::MAX_DECIMALS => {
+                Err(format!("decimals can be 0 to {}", Self::MAX_DECIMALS))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 impl ChartOptions {
@@ -889,6 +951,16 @@ pub enum FilterOp {
 }
 
 impl Visual {
+    /// How the numbers of a result column are written: the format of the dataset column it
+    /// comes from. A count has none, as it is not in the column's unit.
+    pub fn format_of(&self, output: &str) -> Option<&NumberFormat> {
+        match self.measures.iter().find(|m| m.output_name() == output) {
+            Some(m) if matches!(m.agg, Aggregate::Count | Aggregate::CountDistinct) => None,
+            Some(m) => self.options.formats.get(&m.field),
+            None => self.options.formats.get(output),
+        }
+    }
+
     /// Whether running this visual needs DuckDB's `fts` extension (a `matches` filter).
     pub fn needs_text_search(&self) -> bool {
         self.filters.iter().any(|f| f.op == FilterOp::Matches)

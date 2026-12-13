@@ -15,7 +15,9 @@ pub mod dashboard;
 pub mod html;
 pub mod interactive;
 pub mod layout;
+pub mod numfmt;
 pub mod raster;
+pub mod sample;
 pub mod style;
 pub mod summary;
 pub mod svg;
@@ -31,10 +33,14 @@ use serde_json::Value;
 pub use dashboard::{PlannedDashboard, dashboard_plan, dashboard_views};
 pub use html::{ChartPlacement, DashboardView, Scripts, html_dashboards, html_report};
 pub use summary::chart_summary;
-pub use table::{Cell, Column, Kind, Sampling, Table};
+pub use table::{Cell, Column, Kind, Table};
 
 /// Rows embedded in a spec or rendered per visual before the cap applies.
 pub const MAX_ROWS: usize = 50_000;
+
+/// Points drawn in a scatter plot. More take several times longer to draw and mostly cover
+/// each other; [`sample`] chooses them so that outliers and extremes are always among them.
+pub const MAX_POINTS: usize = 10_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
@@ -66,8 +72,22 @@ pub struct Rendered {
     pub spec: Value,
 }
 
-/// Builds the render model for `visual` from its query result, using [`MAX_ROWS`].
+/// Builds the render model for `visual` from its query result, with as many rows as its
+/// chart draws: [`MAX_POINTS`] in a scatter plot, otherwise [`MAX_ROWS`].
 pub fn prepare(visual: &Visual, batches: &[RecordBatch]) -> Result<Rendered, RenderError> {
+    let cap = match visual.chart {
+        ChartType::Scatter => MAX_POINTS,
+        _ => MAX_ROWS,
+    };
+    prepare_with_cap(visual, batches, cap)
+}
+
+/// Like [`prepare`] for a workbook, which lists the rows instead of drawing them: up to
+/// [`MAX_ROWS`] for every chart type.
+pub fn prepare_for_workbook(
+    visual: &Visual,
+    batches: &[RecordBatch],
+) -> Result<Rendered, RenderError> {
     prepare_with_cap(visual, batches, MAX_ROWS)
 }
 
@@ -77,21 +97,40 @@ pub fn prepare_with_cap(
     batches: &[RecordBatch],
     cap: usize,
 ) -> Result<Rendered, RenderError> {
-    let sampling = match visual.chart {
-        // Raw rows: an even sample keeps their spread, where the first rows might not.
-        ChartType::Scatter | ChartType::Boxplot => Sampling::Stride,
-        _ => Sampling::Head,
+    let encodings = &visual.encodings;
+    // Charts of raw rows are sampled over the whole result; the rows of the others are already
+    // ordered by the query.
+    let by = match visual.chart {
+        ChartType::Scatter => Some(sample::SampleBy {
+            x: encodings.x.as_deref(),
+            y: encodings.y.as_deref(),
+            also: encodings.size.as_deref(),
+            group: encodings.color.as_deref(),
+        }),
+        ChartType::Boxplot => Some(sample::SampleBy {
+            y: encodings.y.as_deref(),
+            group: encodings.x.as_deref(),
+            ..Default::default()
+        }),
+        _ => None,
     };
-    let table = Table::from_batches(batches, cap, sampling)?;
+    let mut table = match by {
+        Some(by) => Table::with_rows(batches, sample::choose(batches, cap, by)?)?,
+        None => Table::from_batches(batches, cap)?,
+    };
+    for column in &mut table.columns {
+        if column.kind == Kind::Quantitative {
+            column.format = visual.format_of(&column.name).cloned();
+        }
+    }
     let mut notes = Vec::new();
     if table.dropped_rows() > 0 {
         let kept = table.rows.len();
         let total = table.total_rows;
-        notes.push(match sampling {
-            Sampling::Stride => {
-                format!("Showing {kept} of {total} points (evenly spaced sample, row cap {cap})")
-            }
-            Sampling::Head => format!("Showing first {kept} of {total} rows (row cap {cap})"),
+        notes.push(if by.is_some() {
+            format!("Showing {kept} of {total} points (a sample that keeps the lowest and highest values)")
+        } else {
+            format!("Showing first {kept} of {total} rows (row cap {cap})")
         });
     }
     let spec = vegalite::build_spec(visual, &table, &notes)?;

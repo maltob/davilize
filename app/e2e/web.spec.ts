@@ -165,6 +165,46 @@ test.describe("building a chart by dragging fields", () => {
     await expect(shelf(page, "Filters")).toContainText("region is West");
   });
 
+  test("a filter's value can be picked from the column's values, with the mouse or keys", async ({ page }) => {
+    await field(page, "region").dragTo(shelf(page, "Columns"));
+    await field(page, "revenue").dragTo(shelf(page, "Rows"));
+    await field(page, "region").dragTo(shelf(page, "Filters"));
+    const editor = page.getByRole("dialog", { name: "Filter on region" });
+    await editor.getByLabel("Filter condition").selectOption("eq");
+    const value = editor.getByRole("combobox", { name: "Value value" });
+    await value.click();
+    const list = editor.getByRole("listbox", { name: "Values of region" });
+    await expect(list.getByRole("option")).toHaveCount(4);
+    await value.fill("wES");
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await value.press("ArrowDown");
+    await value.press("Enter");
+    await expect(value).toHaveValue("West");
+    await expect(list).toBeHidden();
+    await expect(shelf(page, "Filters")).toContainText("region is West");
+    // Opening the list again shows every value, and Escape closes only the list.
+    await value.click();
+    await list.getByRole("option", { name: "North" }).click();
+    await expect(shelf(page, "Filters")).toContainText("region is North");
+    await value.click();
+    await expect(list).toBeVisible();
+    await value.press("Escape");
+    await expect(list).toBeHidden();
+    await expect(editor).toBeVisible();
+  });
+
+  test("a field can be written as money, in the chart and its table", async ({ page }) => {
+    await field(page, "region").dragTo(shelf(page, "Columns"));
+    await field(page, "revenue").dragTo(shelf(page, "Rows"));
+    await page.getByLabel("Format of revenue").selectOption("currency");
+    await expect(firstChart(page)).toContainText("$");
+    await page.getByLabel("Currency of revenue").selectOption("EUR");
+    await expect(firstChart(page)).toContainText("€");
+    await chartType(page, "table").click();
+    const table = page.getByRole("region", { name: "Chart" }).getByRole("table");
+    await expect(table.getByRole("cell", { name: /^€[\d,]+\.\d\d$/ })).toHaveCount(4);
+  });
+
   test("a parameter made from a filter value shows its control above the chart", async ({ page }) => {
     await field(page, "region").dragTo(shelf(page, "Columns"));
     await field(page, "revenue").dragTo(shelf(page, "Rows"));
@@ -796,6 +836,26 @@ test("unsaved work comes back after a reload", async ({ page }) => {
   await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
   await expect(shelf(page, "Columns")).toContainText("region");
   await expect(shelf(page, "Rows")).toContainText("Sum of revenue");
+
+  // A stored copy that was cut short is empty. The work is kept, and the file can be chosen again.
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("davilize-files");
+    await dir.removeEntry("sample.csv");
+    await dir.getFileHandle("sample.csv", { create: true });
+  });
+  await page.reload();
+  const prompt = page.getByRole("region", { name: "Unsaved report" });
+  await expect(prompt).toContainText("It is still kept here. This report reads sample.csv.");
+  await page.reload();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    prompt.getByRole("button", { name: "Choose its data files" }).click(),
+  ]);
+  await chooser.setFiles([example("sample.csv")]);
+  await expect(page.getByText("Your unsaved changes from last time are back.")).toBeVisible();
+  await expect(prompt).toBeHidden();
+  await expect(shelf(page, "Rows")).toContainText("Sum of revenue");
 });
 
 test("the page makes no requests to other sites", async ({ page, baseURL }) => {
@@ -931,12 +991,13 @@ test("a data file on the web is read from its URL", async ({ page }) => {
   await expect(page.getByText("Added remote_sales")).toBeVisible();
 });
 
-test("a scatter chart over more rows than it can show draws an even sample", async ({ page }, info) => {
+test("a scatter chart over more rows than it can show draws a sample that keeps outliers", async ({ page }, info) => {
   // Enough rows for the sample's row numbers to pass 32 bits (usize in WebAssembly) and for the
   // result to come in several batches. The price column is text that is read as a number.
   const rows = 200_000;
   const lines = ["n,price"];
-  for (let i = 0; i < rows; i++) lines.push(`${i},$${(i % 900) + 100}.50`);
+  // One price in the middle of the file is far from all the others.
+  for (let i = 0; i < rows; i++) lines.push(`${i},$${i === 123_457 ? 5000 : (i % 900) + 100}.50`);
   const csv = info.outputPath("many.csv");
   writeFileSync(csv, lines.join("\n"));
   const report = info.outputPath("many.dvz");
@@ -961,14 +1022,12 @@ test("a scatter chart over more rows than it can show draws an even sample", asy
     }),
   );
   await choose(page, "Open report", [report, csv]);
-  // Drawn on a canvas, not as 50,000 SVG elements.
+  // Drawn on a canvas, not as 10,000 SVG elements.
   await expect(page.locator(".vega-embed canvas").first()).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(/Showing 50000 of 200000 points/).first()).toBeAttached();
-  // Every fourth row, so the sample covers the whole file.
-  await page.getByRole("button", { name: "Show as table" }).first().click();
-  const table = page.locator("table").first();
-  await expect(table.getByRole("row").nth(1)).toContainText("100.5");
-  await expect(table.getByRole("row").nth(2)).toContainText("104.5");
+  await expect(page.getByText(/Showing 10000 of 200000 points/).first()).toBeAttached();
+  // The description gives the range of what is drawn: the whole file, with the odd price.
+  const described = page.getByRole("img", { name: /n from 0 to 199,?999, price from 100\.5 to 5,?000\.5/ });
+  await expect(described.first()).toBeAttached();
 });
 
 test("queries use threads once the page may, also offline", async ({ page, context }) => {

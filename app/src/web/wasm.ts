@@ -37,6 +37,7 @@ interface DvWasm {
   render_add_font(data: Uint8Array, sansSerif: boolean): void;
   search_index_sql(dataset: string, textColumnsJson: string): string;
   search_query_sql(dataset: string, query: string, limit: number): string;
+  column_values_sql(dataset: string, column: string, text: string, limit: number): string;
   search_is_text_type(dataType: string): boolean;
   source_select_list(format: string): string;
   export_graphic(visualJson: string, ipc: Uint8Array, kind: "png" | "pdf"): Uint8Array;

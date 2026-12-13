@@ -2,11 +2,11 @@
 //! visual's encodings in, JSON out. Data is embedded as the (already aggregated
 //! or capped) rows of the table.
 
-use dv_core::{ChartOptions, ChartType, LegendPosition, Stack, Visual};
+use dv_core::{ChartOptions, ChartType, LegendPosition, NumberFormat, Stack, Visual};
 use serde_json::{Map, Value, json};
 
 use crate::table::Cell;
-use crate::{Channels, Field, Kind, RenderError, Table, required, world};
+use crate::{Channels, Field, Kind, RenderError, Table, numfmt, required, world};
 
 pub const SCHEMA: &str = "https://vega.github.io/schema/vega-lite/v6.json";
 const WIDTH: u32 = 640;
@@ -35,12 +35,162 @@ pub fn build_spec(visual: &Visual, table: &Table, notes: &[String]) -> Result<Va
         ChartType::Map => map(visual, table, &channels, title),
     }
     .map(|spec| with_legend(spec, &visual.options))
-    .map(|spec| with_meta(spec, visual))
+    .map(|spec| with_formats(spec, visual, table))
+    .map(|spec| with_meta(spec, visual, table))
+}
+
+/// Writes a chart's numbers as its fields' formats ask: axis and legend labels, text marks and
+/// tooltips. Vega's own formats know one currency and "G" for billions, so the labels are
+/// expressions instead (see [`numfmt::expr`]). The embedded rows keep the plain numbers.
+fn with_formats(mut spec: Value, visual: &Visual, table: &Table) -> Value {
+    struct Shown<'a> {
+        field: &'a str,
+        format: &'a NumberFormat,
+        /// The calculated field holding the value as text.
+        text: String,
+    }
+    let shown: Vec<Shown> = table
+        .columns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, column)| {
+            Some(Shown {
+                field: &column.name,
+                format: column.format.as_ref()?,
+                text: format!("__text{i}"),
+            })
+        })
+        .collect();
+    if shown.is_empty() {
+        return spec;
+    }
+    let is_grid = visual.chart == ChartType::Table;
+    // A map's rows are in its last layer; every other chart has them at the top.
+    let root = if visual.chart == ChartType::Map {
+        spec["layer"].as_array_mut().and_then(|l| l.last_mut())
+    } else {
+        Some(&mut spec)
+    };
+    let Some(root) = root.and_then(Value::as_object_mut) else {
+        return spec;
+    };
+    let transform = root.entry("transform").or_insert_with(|| json!([]));
+    for s in &shown {
+        let value = format!("datum[{}]", js_string(s.field));
+        // A table's columns are repeated by name, so there the text takes the number's place.
+        let name = if is_grid { s.field } else { &s.text };
+        if let Some(list) = transform.as_array_mut() {
+            list.push(json!({"calculate": numfmt::expr(s.format, &value, false), "as": name}));
+        }
+    }
+    if is_grid {
+        return spec;
+    }
+
+    let y = visual.encodings.y.as_deref();
+    let find = |field: &str| {
+        // A waterfall's bars start where the last one ended, in the measure's unit.
+        let field = if field == "__start" { y? } else { field };
+        shown.iter().find(|s| s.field == field)
+    };
+    let tooltip = |existing: Option<&Value>| -> Value {
+        let listed: Vec<Value> = match existing.and_then(Value::as_array) {
+            Some(list) => list.clone(),
+            None => {
+                let e = &visual.encodings;
+                let mut names: Vec<&str> = Vec::new();
+                for name in [&e.x, &e.y, &e.color, &e.size].into_iter().flatten() {
+                    if !names.contains(&name.as_str()) {
+                        names.push(name);
+                    }
+                }
+                names
+                    .into_iter()
+                    .filter_map(|name| {
+                        let column = table.columns.iter().find(|c| c.name == name)?;
+                        Some(match visual.chart {
+                            // A pie adds its small slices up, so its names are worked out.
+                            ChartType::Pie if e.x.as_deref() == Some(name) => {
+                                json!({"field": "__slice", "type": "nominal", "title": name})
+                            }
+                            ChartType::Pie if e.y.as_deref() != Some(name) => return None,
+                            _ => json!({"field": name, "type": column.kind.vega_type()}),
+                        })
+                    })
+                    .collect()
+            }
+        };
+        listed
+            .into_iter()
+            .map(|entry| match entry["field"].as_str().and_then(find) {
+                Some(s) => json!({"field": s.text, "type": "nominal", "title": s.field}),
+                None => entry,
+            })
+            .collect()
+    };
+    // Box plots and histograms describe groups of rows, and a KPI's text is its own label.
+    let describes_rows = !matches!(
+        visual.chart,
+        ChartType::Boxplot | ChartType::Histogram | ChartType::Kpi
+    );
+
+    let apply = |encoding: &mut Map<String, Value>| {
+        for (channel, guide) in [
+            ("x", "axis"),
+            ("y", "axis"),
+            ("color", "legend"),
+            ("size", "legend"),
+        ] {
+            let Some(def) = encoding.get_mut(channel) else {
+                continue;
+            };
+            let Some(s) = def["field"].as_str().and_then(find) else {
+                continue;
+            };
+            // No axis to label, or one in percent of the whole.
+            let labels = &def[guide];
+            if (def.get(guide).is_some() && labels.is_null()) || labels.get("format").is_some() {
+                continue;
+            }
+            def[guide]["labelExpr"] = json!(numfmt::expr(s.format, "datum.value", true));
+        }
+        if let Some(def) = encoding.get_mut("text")
+            && let Some(s) = def["field"].as_str().and_then(find)
+        {
+            *def = json!({"field": s.text, "type": "nominal"});
+        }
+    };
+    let shared = match root.get_mut("encoding").and_then(Value::as_object_mut) {
+        Some(encoding) => {
+            apply(encoding);
+            if describes_rows {
+                let list = tooltip(encoding.get("tooltip"));
+                encoding.insert("tooltip".into(), list);
+            }
+            true
+        }
+        None => false,
+    };
+    for layer in root
+        .get_mut("layer")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let described = layer["mark"].get("tooltip").is_some();
+        if let Some(encoding) = layer.get_mut("encoding").and_then(Value::as_object_mut) {
+            apply(encoding);
+            if described && describes_rows && !shared {
+                encoding.insert("tooltip".into(), tooltip(None));
+            }
+        }
+    }
+    spec
 }
 
 /// Records the chart type and its fields in `usermeta`, which Vega-Lite ignores. The app reads
 /// it to describe the chart and to show it as a table, whatever marks and layers drew it.
-fn with_meta(mut spec: Value, visual: &Visual) -> Value {
+fn with_meta(mut spec: Value, visual: &Visual, table: &Table) -> Value {
     if let Some(map) = spec.as_object_mut() {
         let chart = serde_json::to_value(visual.chart).unwrap_or(Value::Null);
         let e = &visual.encodings;
@@ -48,6 +198,14 @@ fn with_meta(mut spec: Value, visual: &Visual) -> Value {
             "usermeta".into(),
             json!({"chart": chart, "x": e.x, "y": e.y, "color": e.color, "size": e.size}),
         );
+        let formats: Map<String, Value> = table
+            .columns
+            .iter()
+            .filter_map(|c| Some((c.name.clone(), json!(c.format.as_ref()?))))
+            .collect();
+        if !formats.is_empty() {
+            map["usermeta"]["formats"] = Value::Object(formats);
+        }
     }
     spec
 }
@@ -764,7 +922,7 @@ fn gauge(visual: &Visual, table: &Table, y: &Field, title: Value) -> Result<Valu
              "encoding": {"text": {"field": y.name, "type": "quantitative", "format": ",.4~f"}}},
             {"transform": first,
              "mark": {"type": "text", "fontSize": 13, "baseline": "top", "dy": 8, "opacity": 0.7},
-             "encoding": {"text": {"value": format!("{} (0 to {})", y.name, crate::summary::fmt_number(end))}}}
+             "encoding": {"text": {"value": format!("{} (0 to {})", y.name, crate::summary::shown(table, &y.name, end))}}}
         ]),
     );
     Ok(Value::Object(spec))

@@ -762,6 +762,47 @@ fn search_ranks_rows_across_text_columns() {
     assert_eq!(none.iter().map(|b| b.num_rows()).sum::<usize>(), 0);
 }
 
+/// A filter's value can be chosen from the column's own values.
+#[test]
+fn column_values_are_searched_and_ranked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vendors.csv");
+    std::fs::write(
+        &path,
+        "id,name\n1,Acme\n2,Boeing\n3,Boeing\n4,\"Smith, Boe & Co\"\n5,Boeing\n6,\n7,O'Boe\n8,O'Boe\n",
+    )
+    .unwrap();
+    let engine = Engine::new().unwrap();
+    engine.register_file("vendors", &path).unwrap();
+    let values = |column: &str, text: &str, limit: u32| -> Vec<(String, String)> {
+        let batches = engine
+            .column_values("vendors", column, text, limit)
+            .unwrap();
+        batches
+            .iter()
+            .flat_map(|b| {
+                (0..b.num_rows())
+                    .map(|r| (cell(b, "value", r).unwrap(), cell(b, "count", r).unwrap()))
+            })
+            .collect()
+    };
+    let pair = |v: &str, n: &str| (v.to_string(), n.to_string());
+    assert_eq!(
+        values("name", "", 2),
+        [pair("Boeing", "3"), pair("O'Boe", "2")]
+    );
+    assert_eq!(
+        values("name", "BOE", 10),
+        [
+            pair("Boeing", "3"),
+            pair("O'Boe", "2"),
+            pair("Smith, Boe & Co", "1")
+        ]
+    );
+    assert_eq!(values("name", "o'b", 10), [pair("O'Boe", "2")]);
+    assert_eq!(values("id", "7", 10), [pair("7", "1")]);
+}
+
 /// A geographic file opens with its geometry as GeoJSON text, and calculated fields can
 /// measure it with the spatial functions.
 #[test]

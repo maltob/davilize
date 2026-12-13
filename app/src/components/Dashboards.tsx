@@ -614,6 +614,11 @@ export function DashboardEditor({
         title="Filters"
         filters={filters}
         columns={fieldColumns}
+        datasetFor={(name) =>
+          report.visuals.find(
+            (v) => dashboard.items.some((i) => i.visual === v.id) && schemas[v.dataset]?.some((c) => c.name === name),
+          )?.dataset
+        }
         parameters={report.parameters}
         onChange={(next) => onSave(withDashboardFilters(dashboard, next))}
       />

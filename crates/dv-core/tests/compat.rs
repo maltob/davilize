@@ -21,7 +21,7 @@ fn fixtures() -> Vec<std::path::PathBuf> {
         }
     }
     files.sort();
-    assert!(files.len() >= 7, "compat fixtures are missing: {files:?}");
+    assert!(files.len() >= 10, "compat fixtures are missing: {files:?}");
     files
 }
 

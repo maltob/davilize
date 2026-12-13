@@ -6,7 +6,7 @@ use dv_core::{Aggregate, ChartType, Encodings, Measure, Visual};
 use serde_json::{Value, json};
 
 use crate::html::{Scripts, escape_html, html_dashboards, html_report, json_for_script};
-use crate::table::{Sampling, Table, excel_serial};
+use crate::table::{Table, excel_serial};
 use crate::vegalite::SCHEMA;
 use crate::{
     ChartPlacement, DashboardView, RenderError, Rendered, prepare, prepare_with_cap, raster, svg,
@@ -119,43 +119,233 @@ fn line_spec_adds_colour_and_points() {
     );
 }
 
+fn number(cell: &crate::Cell) -> f64 {
+    match cell {
+        crate::Cell::Number(v) => *v,
+        other => panic!("expected a number, got {other:?}"),
+    }
+}
+
+fn floats(values: impl IntoIterator<Item = f64>) -> ArrayRef {
+    Arc::new(Float64Array::from_iter_values(values))
+}
+
+/// A dense cloud of `n` points in a small square, in no order.
+fn cloud(n: usize) -> (Vec<f64>, Vec<f64>) {
+    (0..n)
+        .map(|i| {
+            let i = i as f64;
+            (
+                40.0 + (i * 0.618_034).fract() * 10.0,
+                40.0 + (i * 0.754_878).fract() * 10.0,
+            )
+        })
+        .unzip()
+}
+
 #[test]
-fn scatter_downsamples_evenly_over_the_cap_and_notes_it() {
-    let n = 100usize;
-    let xs: Vec<f64> = (0..n).map(|i| i as f64).collect();
+fn scatter_sample_spreads_over_the_rows_and_is_noted() {
+    let n = 100_000;
     let batches = [batch(vec![
-        ("x", Arc::new(Float64Array::from(xs.clone())) as ArrayRef),
-        ("y", Arc::new(Float64Array::from(xs)) as ArrayRef),
+        ("x", floats((0..n).map(|i| i as f64))),
+        ("y", floats((0..n).map(|i| (i % 7) as f64))),
     ])];
     let v = visual("scatter", ChartType::Scatter, enc("x", "y"));
-    let rendered = prepare_with_cap(&v, &batches, 10).unwrap();
-    assert_eq!(rendered.table.total_rows, 100);
-    assert_eq!(rendered.table.rows.len(), 10);
-    // Indices are i * 100 / 10, so the sample is 0, 10, ..., 90.
-    let picked: Vec<f64> = rendered
-        .table
-        .rows
-        .iter()
-        .map(|r| match r[0] {
-            crate::Cell::Number(v) => v,
-            _ => panic!("expected number"),
-        })
-        .collect();
-    assert_eq!(picked, (0..10).map(|i| (i * 10) as f64).collect::<Vec<_>>());
+    let rendered = prepare_with_cap(&v, &batches, 1000).unwrap();
+    assert_eq!(rendered.table.total_rows, n);
+    assert_eq!(rendered.table.rows.len(), 1000);
+    let picked: Vec<f64> = rendered.table.rows.iter().map(|r| number(&r[0])).collect();
+    assert!(picked.is_sorted(), "rows keep their order");
+    assert_eq!((picked[0], picked[999]), (0.0, (n - 1) as f64));
+    // Every tenth of the rows gives about a tenth of the sample.
+    for tenth in 0..10 {
+        let range = (tenth * n / 10) as f64..((tenth + 1) * n / 10) as f64;
+        let share = picked.iter().filter(|v| range.contains(v)).count();
+        assert!((80..=120).contains(&share), "tenth {tenth}: {share}");
+    }
     assert_eq!(
         rendered.notes,
-        vec!["Showing 10 of 100 points (evenly spaced sample, row cap 10)".to_string()]
+        vec![
+            "Showing 1000 of 100000 points (a sample that keeps the lowest and highest values)"
+                .to_string()
+        ]
     );
     assert_eq!(
         rendered.spec["title"]["subtitle"],
         json!(rendered.notes.join(" | "))
     );
+    let again = prepare_with_cap(&v, &batches, 1000).unwrap();
+    assert_eq!(rendered.table, again.table, "the same rows every time");
+}
+
+#[test]
+fn scatter_sample_keeps_every_point_that_stands_alone() {
+    let (mut x, mut y) = cloud(200_000);
+    // Extremes, and points inside the range that only the grid finds.
+    let alone = [
+        (0.0, 45.0),
+        (45.0, 0.0),
+        (100.0, 100.0),
+        (20.0, 70.0),
+        (80.0, 30.0),
+    ];
+    for (i, (px, py)) in alone.iter().enumerate() {
+        x[i * 33_333 + 17] = *px;
+        y[i * 33_333 + 17] = *py;
+    }
+    // Split over two batches, so row numbers run across them.
+    let split = 90_000;
+    let batches = [
+        batch(vec![
+            ("x", floats(x[..split].to_vec())),
+            ("y", floats(y[..split].to_vec())),
+        ]),
+        batch(vec![
+            ("x", floats(x[split..].to_vec())),
+            ("y", floats(y[split..].to_vec())),
+        ]),
+    ];
+    let v = visual("scatter", ChartType::Scatter, enc("x", "y"));
+    let rendered = prepare_with_cap(&v, &batches, 1000).unwrap();
+    assert_eq!(rendered.table.rows.len(), 1000);
+    for (px, py) in alone {
+        assert!(
+            rendered
+                .table
+                .rows
+                .iter()
+                .any(|r| number(&r[0]) == px && number(&r[1]) == py),
+            "({px}, {py}) is missing"
+        );
+    }
+}
+
+#[test]
+fn scatter_sample_keeps_rare_colours_and_the_extremes_of_size() {
+    let n = 50_000;
+    let (x, y) = cloud(n);
+    let mut colours = vec!["common"; n];
+    colours[31_234] = "rare";
+    let mut sizes = vec![5.0; n];
+    sizes[41_111] = 99.0;
+    let batches = [batch(vec![
+        ("x", floats(x)),
+        ("y", floats(y)),
+        ("c", Arc::new(StringArray::from(colours)) as ArrayRef),
+        ("s", floats(sizes)),
+    ])];
+    let mut encodings = enc("x", "y");
+    encodings.color = Some("c".into());
+    encodings.size = Some("s".into());
+    let rendered =
+        prepare_with_cap(&visual("s", ChartType::Scatter, encodings), &batches, 100).unwrap();
+    let rows = &rendered.table.rows;
+    assert_eq!(rows.len(), 100);
+    assert!(
+        rows.iter()
+            .any(|r| r[2] == crate::Cell::Text("rare".into()))
+    );
+    assert!(rows.iter().any(|r| number(&r[3]) == 99.0));
+}
+
+#[test]
+fn scatter_sample_holds_to_the_cap_in_awkward_cases() {
+    let n = 5_000;
+    let v = |color: Option<&str>| {
+        let mut encodings = enc("x", "y");
+        encodings.color = color.map(Into::into);
+        visual("s", ChartType::Scatter, encodings)
+    };
+    // A colour per row: no group can keep its own extremes.
+    let ids: Vec<String> = (0..n).map(|i| format!("id{i}")).collect();
+    let (x, y) = cloud(n);
+    let many = [batch(vec![
+        ("x", floats(x)),
+        ("y", floats(y)),
+        ("c", Arc::new(StringArray::from(ids)) as ArrayRef),
+    ])];
+    for cap in [1, 2, 10, 4_999] {
+        let rendered = prepare_with_cap(&v(Some("c")), &many, cap).unwrap();
+        assert_eq!(rendered.table.rows.len(), cap);
+    }
+    // One value throughout, and the widest possible range.
+    let flat = [batch(vec![
+        ("x", floats((0..n).map(|_| 3.0))),
+        (
+            "y",
+            floats((0..n).map(|i| if i == 9 { f64::MAX } else { f64::MIN })),
+        ),
+    ])];
+    let rendered = prepare_with_cap(&v(None), &flat, 10).unwrap();
+    assert_eq!(rendered.table.rows.len(), 10);
+    assert!(
+        rendered
+            .table
+            .rows
+            .iter()
+            .any(|r| number(&r[1]) == f64::MAX)
+    );
+    // Rows without a position are not drawn, so they take no place in the sample.
+    let gaps = [batch(vec![
+        ("x", floats((0..n).map(|i| i as f64))),
+        (
+            "y",
+            Arc::new(Float64Array::from_iter(
+                (0..n).map(|i| (i % 1000 == 0).then_some(i as f64)),
+            )) as ArrayRef,
+        ),
+    ])];
+    let rendered = prepare_with_cap(&v(None), &gaps, 10).unwrap();
+    assert_eq!(rendered.table.rows.len(), 5);
+    assert!(
+        rendered
+            .table
+            .rows
+            .iter()
+            .all(|r| r[1] != crate::Cell::Null)
+    );
+}
+
+#[test]
+fn box_plot_sample_keeps_each_category_and_its_range() {
+    let n = 60_000;
+    let labels: Vec<&str> = (0..n)
+        .map(|i| if i == 777 { "small" } else { "big" })
+        .collect();
+    let mut values: Vec<f64> = (0..n).map(|i| (i % 101) as f64).collect();
+    values[12_345] = 900.0;
+    values[54_321] = -900.0;
+    let batches = [batch(vec![
+        ("g", Arc::new(StringArray::from(labels)) as ArrayRef),
+        ("v", floats(values)),
+    ])];
+    let v = visual("b", ChartType::Boxplot, enc("g", "v"));
+    let rendered = prepare_with_cap(&v, &batches, 2_000).unwrap();
+    let stats = crate::layout::box_stats(&crate::layout::pairs(&rendered.table, "g", "v"));
+    assert_eq!(stats.len(), 2);
+    let big = stats.iter().find(|s| s.label == "big").unwrap();
+    assert!((big.median - 50.0).abs() < 3.0, "median {}", big.median);
+    assert_eq!((big.low, big.high), (0.0, 100.0));
+    assert!(big.outliers.contains(&900.0) && big.outliers.contains(&-900.0));
+}
+
+#[test]
+fn a_workbook_lists_more_rows_than_a_scatter_plot_draws() {
+    let n = 30_000;
+    let (x, y) = cloud(n);
+    let batches = [batch(vec![("x", floats(x)), ("y", floats(y))])];
+    let v = visual("s", ChartType::Scatter, enc("x", "y"));
+    let drawn = prepare(&v, &batches).unwrap();
+    assert_eq!(drawn.table.rows.len(), crate::MAX_POINTS);
+    let listed = crate::prepare_for_workbook(&v, &batches).unwrap();
+    assert_eq!(listed.table.rows.len(), n);
+    assert!(listed.notes.is_empty());
 }
 
 #[test]
 fn aggregated_charts_keep_the_first_rows_when_capped() {
     let batches = [regions()];
-    let table = Table::from_batches(&batches, 1, Sampling::Head).unwrap();
+    let table = Table::from_batches(&batches, 1).unwrap();
     assert_eq!(table.rows.len(), 1);
     assert_eq!(table.rows[0][0], crate::Cell::Text("North".into()));
 }
@@ -218,7 +408,7 @@ fn temporal_columns_get_excel_serials() {
         ("day", Arc::new(Date32Array::from(vec![0, 1])) as ArrayRef),
         ("v", Arc::new(Int64Array::from(vec![1, 2])) as ArrayRef),
     ])];
-    let table = Table::from_batches(&batches, 10, Sampling::Head).unwrap();
+    let table = Table::from_batches(&batches, 10).unwrap();
     match &table.rows[0][0] {
         crate::Cell::Time { serial, .. } => assert_eq!(*serial, 25569.0),
         other => panic!("expected a time cell, got {other:?}"),
@@ -1461,4 +1651,99 @@ fn maps_can_use_the_equal_earth_projection() {
     let back: dv_core::ChartOptions =
         serde_json::from_value(json!({"projection": "equal_earth"})).unwrap();
     assert_eq!(back.projection, Some(dv_core::Projection::EqualEarth));
+}
+
+/// `chart` over total_revenue (the sum of revenue) by region, with revenue as money.
+fn money(chart: ChartType) -> Visual {
+    let mut v = with_options(
+        visual("m", chart, enc("region", "total_revenue")),
+        dv_core::ChartOptions {
+            formats: [(
+                "revenue".to_string(),
+                dv_core::NumberFormat {
+                    style: dv_core::NumberStyle::Currency,
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            ..Default::default()
+        },
+    );
+    v.measures = vec![Measure {
+        field: "revenue".into(),
+        agg: Aggregate::Sum,
+        alias: Some("total_revenue".into()),
+    }];
+    v
+}
+
+#[test]
+fn a_money_format_reaches_every_chart_and_output() {
+    let big = batch(vec![
+        (
+            "region",
+            Arc::new(StringArray::from(vec!["North", "South"])) as ArrayRef,
+        ),
+        (
+            "total_revenue",
+            floats([56_015_341_610.729996, 2_500_000.0]),
+        ),
+    ]);
+    for chart in [
+        ChartType::Bar,
+        ChartType::Line,
+        ChartType::Area,
+        ChartType::Pie,
+        ChartType::Treemap,
+        ChartType::Waterfall,
+        ChartType::Kpi,
+        ChartType::Table,
+    ] {
+        let rendered = prepare(&money(chart), std::slice::from_ref(&big)).unwrap();
+        let svg = svg::render(&rendered).unwrap();
+        assert!(svg.contains(">$") || svg.contains("($"), "{chart:?}: {svg}");
+        let spec = rendered.spec.to_string();
+        assert!(
+            spec.contains("__text1") || chart == ChartType::Table,
+            "{spec}"
+        );
+        assert!(
+            spec.contains(":56015341610.7"),
+            "the rows keep plain numbers"
+        );
+        assert_eq!(
+            rendered.spec["usermeta"]["formats"]["total_revenue"]["style"],
+            "currency"
+        );
+    }
+    let rendered = prepare(&money(ChartType::Bar), &[big]).unwrap();
+    let label = rendered.spec["encoding"]["y"]["axis"]["labelExpr"].as_str();
+    assert!(label.unwrap().contains("'B'"), "{label:?}");
+    assert_eq!(
+        rendered.spec["encoding"]["tooltip"][1],
+        json!({"field": "__text1", "type": "nominal", "title": "total_revenue"})
+    );
+    assert!(crate::chart_summary(&rendered).contains("Highest: North $56,015,341,610.73"));
+    assert!(crate::html::data_table(&rendered.table).contains("$2,500,000.00"));
+    assert!(xlsx::workbook(&[rendered]).is_ok());
+}
+
+#[test]
+fn a_count_and_a_share_of_100_percent_are_not_money() {
+    let mut v = money(ChartType::Bar);
+    v.measures[0].agg = Aggregate::Count;
+    let rendered = prepare(&v, &[regions()]).unwrap();
+    assert!(!rendered.spec.to_string().contains("labelExpr"));
+
+    let mut v = money(ChartType::Bar);
+    v.measures[0].alias = Some("revenue".into());
+    v.encodings.y = Some("revenue".into());
+    v.encodings.color = Some("product".into());
+    v.options.stack = Some(dv_core::Stack::Percent);
+    let rendered = prepare(&v, &[sales_by_product()]).unwrap();
+    assert_eq!(
+        rendered.spec["encoding"]["y"]["axis"],
+        json!({"format": ".0%"})
+    );
+    assert!(!svg::render(&rendered).unwrap().contains(">$"));
 }

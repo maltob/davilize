@@ -24,6 +24,7 @@ import {
 } from "../model";
 import { FIELD_MIME, type FieldTarget } from "./DataPanel";
 import { FilterRow } from "./FilterEditor";
+import { NumberFormats } from "./NumberFormats";
 import { PopoverButton } from "./Menu";
 import { ChartIcon, Icon } from "./icons";
 import { whyNot } from "../recommend";
@@ -281,6 +282,7 @@ export function MarksCard({
       )}
 
       <StyleOptions visual={visual} onChange={(options) => onChange({ options })} />
+      <NumberFormats visual={visual} control={control} onChange={(options) => onChange({ options })} />
 
       <details open={sorted || limited} className="group border-t border-border pt-3">
         <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted hover:text-text [&::-webkit-details-marker]:hidden">
@@ -730,6 +732,7 @@ function FiltersShelf({
                 index={index}
                 filter={filter}
                 visual={visual}
+                dataset={visual.dataset}
                 columns={columns}
                 parameters={parameters}
                 onNewParameter={onNewParameter}

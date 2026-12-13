@@ -3,6 +3,7 @@ import embed, { type Result, type VisualizationSpec } from "vega-embed";
 import { expressionInterpreter } from "vega-interpreter";
 import {
   TABLE_MAX_ROWS,
+  cellText,
   chartSummary,
   chartTable,
   chartThemeConfig,
@@ -225,7 +226,7 @@ function DataTable({ spec, caption }: { spec: Record<string, unknown>; caption?:
                     key={index}
                     className={`border-t border-border px-2 py-1 align-top ${table.numeric[index] ? "text-right tabular-nums" : "text-left"}`}
                   >
-                    {cell === null ? "" : String(cell)}
+                    {cellText(cell, table.formats[index])}
                   </td>
                 ))}
               </tr>

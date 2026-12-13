@@ -4,7 +4,7 @@
 use rust_xlsxwriter::{Format, Workbook, XlsxError};
 
 use crate::table::Cell;
-use crate::{RenderError, Rendered};
+use crate::{RenderError, Rendered, numfmt};
 
 /// Excel limits sheet names to 31 characters.
 const MAX_SHEET_NAME: usize = 31;
@@ -29,14 +29,25 @@ pub fn workbook(visuals: &[Rendered]) -> Result<Vec<u8>, RenderError> {
                 .write_string_with_format(0, col as u16, &column.name, &header)
                 .map_err(xlsx_error)?;
         }
+        let formats: Vec<Option<Format>> = visual
+            .table
+            .columns
+            .iter()
+            .map(|c| Some(Format::new().set_num_format(numfmt::excel(c.format.as_ref()?))))
+            .collect();
         for (row, cells) in visual.table.rows.iter().enumerate() {
             let row = (row + 1) as u32;
             for (col, cell) in cells.iter().enumerate() {
+                let format = formats[col].as_ref();
                 let col = col as u16;
                 match cell {
                     Cell::Null => {}
                     Cell::Number(n) => {
-                        sheet.write_number(row, col, *n).map_err(xlsx_error)?;
+                        match format {
+                            Some(f) => sheet.write_number_with_format(row, col, *n, f),
+                            None => sheet.write_number(row, col, *n),
+                        }
+                        .map_err(xlsx_error)?;
                     }
                     Cell::Bool(b) => {
                         sheet.write_boolean(row, col, *b).map_err(xlsx_error)?;

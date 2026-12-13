@@ -8,6 +8,8 @@ use arrow::datatypes::{DataType, Float64Type, Int64Type, TimeUnit};
 use arrow::record_batch::RecordBatch;
 use arrow::util::display::array_value_to_string;
 
+use dv_core::NumberFormat;
+
 use crate::RenderError;
 
 /// Days from the Excel epoch (1899-12-30) to the Unix epoch.
@@ -31,7 +33,7 @@ impl Kind {
         }
     }
 
-    fn of(data_type: &DataType) -> Kind {
+    pub(crate) fn of(data_type: &DataType) -> Kind {
         match data_type {
             DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _) => Kind::Temporal,
             dt if dt.is_numeric() => Kind::Quantitative,
@@ -44,6 +46,8 @@ impl Kind {
 pub struct Column {
     pub name: String,
     pub kind: Kind,
+    /// How its numbers are written, when the chart says.
+    pub format: Option<NumberFormat>,
 }
 
 /// One value. `Time` keeps the display text and the Excel date serial.
@@ -65,18 +69,18 @@ pub struct Table {
     pub total_rows: usize,
 }
 
-/// How rows are chosen when the result exceeds the cap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sampling {
-    /// Keep the first `cap` rows (aggregated charts are already ordered by the query).
-    Head,
-    /// Keep `cap` rows spread evenly over the result (raw points such as scatter plots).
-    Stride,
-}
-
 impl Table {
     pub fn column_index(&self, name: &str) -> Option<usize> {
         self.columns.iter().position(|c| c.name == name)
+    }
+
+    /// The format of a column's numbers, when the chart gives one.
+    pub fn format_of(&self, name: &str) -> Option<&NumberFormat> {
+        self.columns
+            .iter()
+            .find(|c| c.name == name)?
+            .format
+            .as_ref()
     }
 
     /// Number of rows dropped by the cap.
@@ -84,12 +88,15 @@ impl Table {
         self.total_rows - self.rows.len()
     }
 
-    /// Builds a table from result batches, keeping at most `cap` rows.
-    pub fn from_batches(
-        batches: &[RecordBatch],
-        cap: usize,
-        sampling: Sampling,
-    ) -> Result<Table, RenderError> {
+    /// Builds a table from result batches, keeping the first `cap` rows at most.
+    pub fn from_batches(batches: &[RecordBatch], cap: usize) -> Result<Table, RenderError> {
+        let total: usize = batches.iter().map(RecordBatch::num_rows).sum();
+        Table::with_rows(batches, (0..total.min(cap)).collect())
+    }
+
+    /// Builds a table from the rows `wanted` of the result batches: their numbers over all
+    /// batches, ascending.
+    pub fn with_rows(batches: &[RecordBatch], wanted: Vec<usize>) -> Result<Table, RenderError> {
         let total_rows: usize = batches.iter().map(RecordBatch::num_rows).sum();
         let columns = match batches.first() {
             Some(first) => first
@@ -99,19 +106,10 @@ impl Table {
                 .map(|f| Column {
                     name: f.name().clone(),
                     kind: Kind::of(f.data_type()),
+                    format: None,
                 })
                 .collect(),
             None => Vec::new(),
-        };
-
-        // Global row indices to keep, ascending.
-        let wanted: Vec<usize> = if total_rows <= cap {
-            (0..total_rows).collect()
-        } else {
-            match sampling {
-                Sampling::Head => (0..cap).collect(),
-                Sampling::Stride => (0..cap).map(|i| stride_index(i, total_rows, cap)).collect(),
-            }
         };
 
         let mut rows = Vec::with_capacity(wanted.len());
@@ -144,13 +142,6 @@ impl Table {
             total_rows,
         })
     }
-}
-
-/// The row to keep as number `i` of `cap`, evenly spaced over `total` rows. Strictly increasing
-/// because `total > cap`. Computed in 64 bits: `usize` has 32 in WebAssembly, where
-/// `i * total` is too large from about 86,000 rows.
-fn stride_index(i: usize, total: usize, cap: usize) -> usize {
-    (i as u64 * total as u64 / cap as u64) as usize
 }
 
 /// A column of one batch, pre-converted so per-row access is cheap.
@@ -241,6 +232,6 @@ pub(crate) fn excel_serial(data_type: &DataType, value: i64) -> f64 {
     days + EXCEL_UNIX_EPOCH
 }
 
-fn arrow_error(err: impl std::fmt::Display) -> RenderError {
+pub(crate) fn arrow_error(err: impl std::fmt::Display) -> RenderError {
     RenderError::Output(format!("cannot convert query result: {err}"))
 }

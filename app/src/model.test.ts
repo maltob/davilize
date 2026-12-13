@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { aggregatesFor, defaultAgg, emptyChartHint, expectedKind, pillFor, smartSlot } from "./model.ts";
-import type { ColumnView } from "./types.ts";
+import { aggregatesFor, defaultAgg, emptyChartHint, expectedKind, formattableFields, inheritFormats, pillFor, smartSlot, withFormat } from "./model.ts";
+import type { ColumnView, Visual } from "./types.ts";
 
 const col = (name: string, family: ColumnView["family"], role: ColumnView["role"]): ColumnView => ({
   name,
@@ -96,4 +96,26 @@ test("an unfinished chart is described by what to add", () => {
   assert.equal(emptyChartHint("heatmap", { x: "a", y: "b" }), "Add a measure to Color to draw this chart.");
   assert.equal(emptyChartHint("table", {}), "Add a field to Columns or Rows to draw this table.");
   assert.equal(emptyChartHint("table", { x: "a" }), null);
+});
+
+test("a number format belongs to a field, and other charts of the field start with it", () => {
+  const chart = (id: string, agg: "sum" | "count"): Visual => ({
+    id,
+    title: id,
+    dataset: "sales",
+    chart: "bar",
+    dimensions: ["region"],
+    measures: [{ field: "revenue", agg, alias: "revenue_total" }],
+    filters: [],
+    encodings: { x: "region", y: "revenue_total" },
+  });
+  assert.deepEqual(formattableFields(chart("a", "sum")), ["revenue"]);
+  assert.deepEqual(formattableFields(chart("a", "count")), []);
+  const money = withFormat(chart("a", "sum"), "revenue", { style: "currency", compact: undefined });
+  assert.deepEqual(money.options, { formats: { revenue: { style: "currency" } } });
+  assert.deepEqual(withFormat(money, "revenue", undefined).options, {});
+  const blank = { ...chart("b", "sum"), measures: [], encodings: {} };
+  assert.deepEqual(inheritFormats(blank, chart("b", "sum"), [money]).options, money.options);
+  // Set back to automatic, it stays so.
+  assert.equal(inheritFormats(chart("b", "sum"), chart("b", "sum"), [money]).options, undefined);
 });

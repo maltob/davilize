@@ -2,6 +2,20 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
+## Unreleased
+
+### Added
+- Number formats: **Number format** in the chart panel writes a field as money (17 currencies), a percentage or a grouped number, with a choice of decimals and shortening ("$108.9B"). It applies to axes, labels, tooltips, tables, KPI cards, images, HTML and PDF, and as a cell format in Excel. A field added to a new chart starts with the format another chart of the same dataset gives it. Power BI and Tableau exports do not carry formats yet.
+- A filter that compares whole values (is, is not, is any of) lists the column's own values as you type, the most common first.
+
+### Changed
+- A scatter plot with more than 10,000 points draws a sample that always includes the lowest and highest values of each colour and any point that stands apart from the others. It used to draw up to 50,000 evenly spaced rows, which could miss outliers, took longer to draw, and could mislead when data repeats at a regular interval. Excel export still lists up to 50,000 rows.
+- A box plot over more than 50,000 rows is sampled in a similar way, so it keeps each category's lowest and highest values.
+
+### Fixed
+- In the browser, adding a data file while unsaved work over a large file was still reopening could fail with "No files found that match the pattern" and discard that work. These steps now wait for each other, the page says it is reopening the report, and work that cannot be reopened is kept, with a button to choose its data files again.
+- Tables in the app no longer show binary rounding noise such as 56015341610.729996.
+
 ## 0.6.2 (2026-12-13)
 
 ### Changed

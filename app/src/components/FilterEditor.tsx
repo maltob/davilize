@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ParameterForm } from "./Parameters";
+import { ValueInput } from "./ValueInput";
 import type { ColumnView, Filter, FilterOp, FilterScope, Parameter, Visual } from "../types";
 import {
   FILTER_OPS,
@@ -29,11 +30,13 @@ interface Props {
    * shared dashboard filters, which are row filters only.
    */
   visual?: Visual;
+  /** The dataset whose values are offered for a field, when the filters have no visual. */
+  datasetFor?: (field: string) => string | undefined;
   onChange: (filters: Filter[]) => void;
 }
 
 /** A list of filters with add and remove, used by the chart builder and by dashboards. */
-export function FilterEditor({ title, filters, columns, parameters, visual, onChange }: Props) {
+export function FilterEditor({ title, filters, columns, parameters, visual, datasetFor, onChange }: Props) {
   const replace = (index: number, next: Filter) => onChange(filters.map((f, i) => (i === index ? next : f)));
   const first = columns[0];
 
@@ -57,6 +60,7 @@ export function FilterEditor({ title, filters, columns, parameters, visual, onCh
           index={index}
           filter={filter}
           visual={visual}
+          dataset={visual?.dataset ?? datasetFor?.(filter.field)}
           columns={columns}
           parameters={parameters}
           onChange={(next) => replace(index, next)}
@@ -72,6 +76,7 @@ export function FilterRow({
   index,
   filter,
   visual,
+  dataset,
   columns,
   parameters,
   onChange,
@@ -81,6 +86,8 @@ export function FilterRow({
   index: number;
   filter: Filter;
   visual: Visual | undefined;
+  /** Where the field's values are read from, to offer them. */
+  dataset: string | undefined;
   columns: ColumnView[];
   parameters: Parameter[];
   onChange: (next: Filter) => void;
@@ -95,6 +102,8 @@ export function FilterRow({
   const family = filterFamily(filter, visual, columns);
   const slots = FILTER_OPS.find((o) => o.value === filter.op)?.slots ?? "list";
   const drafts = valueDrafts(filter);
+  // Conditions met by whole values; for a range or words to find, a list of them is no help.
+  const offered = scope === "row" && (filter.op === "eq" || filter.op === "ne" || filter.op === "in");
   const writeValues = (next: ValueDraft[]) => onChange({ ...filter, values: next.map((d) => valueFromDraft(d, family)) });
 
   const changeScope = (next: FilterScope) => {
@@ -191,6 +200,8 @@ export function FilterRow({
             draft={draft}
             parameters={parameters}
             numeric={family === "number"}
+            field={filter.field}
+            dataset={offered ? dataset : undefined}
             onNewParameter={onNewParameter}
             onChange={(next) => writeValues(drafts.map((d, j) => (j === i ? next : d)))}
             onRemove={slots === "list" && drafts.length > 1 ? () => writeValues(drafts.filter((_, j) => j !== i)) : undefined}
@@ -216,6 +227,8 @@ function ValueRow({
   draft,
   parameters,
   numeric,
+  field,
+  dataset,
   onChange,
   onRemove,
   onNewParameter,
@@ -225,23 +238,15 @@ function ValueRow({
   draft: ValueDraft;
   parameters: Parameter[];
   numeric: boolean;
+  field: string;
+  dataset: string | undefined;
   onChange: (next: ValueDraft) => void;
   onRemove?: () => void;
   onNewParameter?: (param: Parameter) => void;
 }) {
   const [creating, setCreating] = useState(false);
-  const storedText = draft.kind === "text" ? draft.text : null;
-  const [text, setText] = useState(storedText ?? "");
-  // Follow edits made elsewhere (a removed filter shifts rows), but keep typing in progress.
-  useEffect(() => {
-    if (storedText !== null) setText(storedText);
-  }, [storedText]);
-
   const sourceValue = draft.kind === "param" ? `param:${draft.name}` : draft.kind === "null" ? "null" : "text";
   const declared = draft.kind === "param" && parameters.some((p) => p.name === draft.name);
-  const commit = () => {
-    if (draft.kind === "text" && text !== draft.text) onChange({ kind: "text", text });
-  };
 
   return (
     <div className="flex flex-wrap items-center gap-2 pl-2">
@@ -273,19 +278,15 @@ function ValueRow({
         {onNewParameter && <option value="new">New parameter…</option>}
       </select>
       {draft.kind === "text" && (
-        <input
+        <ValueInput
           id={id}
-          type="text"
-          inputMode={numeric ? "decimal" : undefined}
-          aria-label={`${label} value`}
-          placeholder={numeric ? "number" : "value"}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") commit();
-          }}
-          className={`${control} w-36 py-0.5`}
+          label={label}
+          numeric={numeric}
+          value={draft.text}
+          dataset={dataset}
+          field={field}
+          onCommit={(text) => onChange({ kind: "text", text })}
+          className={`${control} w-56 py-0.5`}
         />
       )}
       {onRemove && (

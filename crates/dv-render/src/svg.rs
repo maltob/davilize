@@ -12,7 +12,7 @@ use dv_core::{ChartType, Stack};
 
 use crate::html::escape_html;
 use crate::table::Cell;
-use crate::{Channels, Kind, RenderError, Rendered, required, world};
+use crate::{Channels, Kind, RenderError, Rendered, Table, required, world};
 use serde_json::Value;
 
 const WIDTH: f64 = 800.0;
@@ -196,7 +196,14 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
         escape_html(&rendered.title)
     ));
 
-    // Gridlines and value ticks.
+    // Gridlines and value ticks. Shares of 100% are not in the measure's unit.
+    let y_text = |tick: f64| {
+        if stack == Stack::Percent {
+            fmt_num(tick)
+        } else {
+            tick_text(table, &y.name, tick)
+        }
+    };
     for tick in &y_ticks {
         if horizontal {
             let px = across_px(*tick);
@@ -207,7 +214,7 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
             out.push_str(&format!(
                 "<text x=\"{px:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">{}</text>\n",
                 plot.bottom + 18.0,
-                fmt_num(*tick)
+                y_text(*tick)
             ));
             continue;
         }
@@ -220,7 +227,7 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
             "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"end\" fill=\"#616e7c\">{}</text>\n",
             plot.left - 8.0,
             py + 4.0,
-            fmt_num(*tick)
+            y_text(*tick)
         ));
     }
 
@@ -372,7 +379,7 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
             out.push_str(&format!(
                 "<text x=\"{px:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">{}</text>\n",
                 plot.bottom + 18.0,
-                fmt_num(tick)
+                tick_text(table, &x.name, tick)
             ));
         }
     } else {
@@ -527,7 +534,7 @@ fn render_pie(rendered: &Rendered) -> Result<String, RenderError> {
             lx + 18.0,
             ly + 10.0,
             escape_html(name),
-            fmt_num(*v),
+            value_text(table, &y.name, *v),
             share
         ));
     }
@@ -548,7 +555,7 @@ fn render_kpi(rendered: &Rendered) -> Result<String, RenderError> {
         .rows
         .first()
         .map(|row| match number(get(row, yi)) {
-            Some(v) => fmt_num(v),
+            Some(v) => value_text(table, &y.name, v),
             None => label(get(row, yi)),
         })
         .unwrap_or_default();
@@ -627,7 +634,7 @@ fn render_histogram(rendered: &Rendered) -> Result<String, RenderError> {
             "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">{}</text>\n",
             x_px(*tick),
             plot.bottom + 18.0,
-            fmt_num(*tick)
+            tick_text(table, &x.name, *tick)
         ));
     }
     out.push_str(&format!(
@@ -666,12 +673,12 @@ fn category_band(plot: &Plot, n: usize, i: usize) -> (f64, f64) {
 /// lines and both axis titles.
 fn category_frame(
     out: &mut String,
+    table: &Table,
     plot: &Plot,
     categories: &[String],
     ticks: &[f64],
     y_px: &dyn Fn(f64) -> f64,
-    x_name: &str,
-    y_name: &str,
+    (x_name, y_name): (&str, &str),
 ) {
     for tick in ticks {
         let py = y_px(*tick);
@@ -682,7 +689,7 @@ fn category_frame(
             plot.right,
             plot.left - 8.0,
             py + 4.0,
-            fmt_num(*tick)
+            tick_text(table, y_name, *tick)
         ));
     }
     let rotate = categories.len() > 12;
@@ -758,12 +765,12 @@ fn render_combo(rendered: &Rendered) -> Result<String, RenderError> {
     let mut out = open_svg(&rendered.title);
     category_frame(
         &mut out,
+        table,
         &plot,
         &categories,
         &bar_ticks,
         &bar_px,
-        &x.name,
-        &y.name,
+        (&x.name, &y.name),
     );
     let n = rows.len();
     for (i, (_, bar, _)) in rows.iter().enumerate() {
@@ -810,7 +817,7 @@ fn render_combo(rendered: &Rendered) -> Result<String, RenderError> {
             "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" fill=\"{colour}\">{}</text>\n",
             plot.right + 8.0,
             line_px(*tick) + 4.0,
-            fmt_num(*tick)
+            tick_text(table, &line.name, *tick)
         ));
     }
     out.push_str(&format!(
@@ -842,7 +849,15 @@ fn render_boxplot(rendered: &Rendered) -> Result<String, RenderError> {
     let categories: Vec<String> = stats.iter().map(|s| s.label.clone()).collect();
     let x_name = channels.x.as_ref().map(|x| x.name.as_str()).unwrap_or("");
     let mut out = open_svg(&rendered.title);
-    category_frame(&mut out, &plot, &categories, &ticks, &px, x_name, &y.name);
+    category_frame(
+        &mut out,
+        table,
+        &plot,
+        &categories,
+        &ticks,
+        &px,
+        (x_name, &y.name),
+    );
     let colour = PALETTE[0];
     for (i, s) in stats.iter().enumerate() {
         let (cx, band) = category_band(&plot, stats.len(), i);
@@ -913,7 +928,7 @@ fn render_treemap(rendered: &Rendered) -> Result<String, RenderError> {
                 escape_html(&truncate(&names[tile.index], room)),
                 x0 + 6.0,
                 y0 + 31.0,
-                fmt_num(values[tile.index])
+                value_text(table, &y.name, values[tile.index])
             ));
         }
     }
@@ -1260,9 +1275,12 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
             escape_html(&color.name)
         ));
         if numeric_colour {
-            for (n, (t, text)) in [(1.0, fmt_num(cmax)), (0.0, fmt_num(cmin))]
-                .into_iter()
-                .enumerate()
+            for (n, (t, text)) in [
+                (1.0, tick_text(table, &color.name, cmax)),
+                (0.0, tick_text(table, &color.name, cmin)),
+            ]
+            .into_iter()
+            .enumerate()
             {
                 let y = TOP + 22.0 + n as f64 * 22.0;
                 out.push_str(&format!(
@@ -1296,7 +1314,15 @@ fn render_waterfall(rendered: &Rendered) -> Result<String, RenderError> {
     let px = value_scale(&plot, start, end);
     let categories: Vec<String> = steps.iter().map(|s| s.label.clone()).collect();
     let mut out = open_svg(&rendered.title);
-    category_frame(&mut out, &plot, &categories, &ticks, &px, &x.name, &y.name);
+    category_frame(
+        &mut out,
+        &rendered.table,
+        &plot,
+        &categories,
+        &ticks,
+        &px,
+        (&x.name, &y.name),
+    );
     for (i, s) in steps.iter().enumerate() {
         let (cx, band) = category_band(&plot, steps.len(), i);
         let colour = crate::vegalite::WATERFALL_COLOURS[s.kind as usize];
@@ -1351,14 +1377,14 @@ fn render_gauge(rendered: &Rendered, y: &str) -> String {
          <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">0</text>\n\
          <text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" text-anchor=\"middle\" fill=\"#616e7c\">{}</text>\n</svg>\n",
         cy - 8.0,
-        value.map(fmt_num).unwrap_or_default(),
+        value.map(|v| value_text(&rendered.table, y, v)).unwrap_or_default(),
         cy + 24.0,
         escape_html(y),
         cx - (r + inner) / 2.0,
         cy + 18.0,
         cx + (r + inner) / 2.0,
         cy + 18.0,
-        fmt_num(end)
+        tick_text(&rendered.table, y, end)
     ));
     out
 }
@@ -1534,13 +1560,13 @@ fn render_heatmap(rendered: &Rendered) -> Result<String, RenderError> {
         "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" fill=\"#1f2933\">{}</text>\n",
         lx + 20.0,
         ly0 + 10.0,
-        escape_html(&fmt_num(hi))
+        escape_html(&tick_text(table, &color.name, hi))
     ));
     out.push_str(&format!(
         "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" fill=\"#1f2933\">{}</text>\n",
         lx + 20.0,
         ly1,
-        escape_html(&fmt_num(lo))
+        escape_html(&tick_text(table, &color.name, lo))
     ));
     out.push_str(&format!(
         "<text x=\"{lx:.2}\" y=\"{:.2}\" font-size=\"12\" fill=\"#1f2933\">{}</text>\n",
@@ -1599,7 +1625,10 @@ fn render_table(rendered: &Rendered) -> Result<String, RenderError> {
         });
     }
     let shown = table.rows.len().min(TABLE_MAX_ROWS);
-    let cell_text = |row: &[Cell], i: usize| label(row.get(i));
+    let cell_text = |row: &[Cell], i: usize| match row.get(i) {
+        Some(Cell::Number(n)) => value_text(table, &table.columns[i].name, *n),
+        other => label(other),
+    };
 
     // Column widths from the longest header/value among the drawn rows.
     let widths: Vec<f64> = table
@@ -1786,6 +1815,22 @@ fn nice_ticks(lo: f64, hi: f64, target: usize) -> (f64, f64, Vec<f64>) {
     let count = ((end - start) / step).round() as usize;
     let ticks = (0..=count).map(|i| start + i as f64 * step).collect();
     (start, end, ticks)
+}
+
+/// A value of the column `name`, in its format.
+fn value_text(table: &Table, name: &str, v: f64) -> String {
+    match table.format_of(name) {
+        Some(format) => crate::numfmt::text(format, v),
+        None => fmt_num(v),
+    }
+}
+
+/// An axis or legend label for the column `name`, in its format.
+fn tick_text(table: &Table, name: &str, v: f64) -> String {
+    match table.format_of(name) {
+        Some(format) => crate::numfmt::axis_text(format, v),
+        None => fmt_num(v),
+    }
 }
 
 /// Formats a number compactly: no trailing zeros, at most six decimals.

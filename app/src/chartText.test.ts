@@ -6,10 +6,12 @@ import assert from "node:assert/strict";
 import {
   TABLE_MAX_ROWS,
   capText,
+  cellText,
   chartTable,
   chartSummary,
   chartThemeConfig,
   formatNumber,
+  formatValue,
   mergeConfig,
   readSpec,
   themedSpec,
@@ -235,4 +237,35 @@ test("a map's world outlines and shape borders take the theme's colours", () => 
   assert.equal(shapes.mark.stroke, "#171e27");
   assert.equal(shapes.mark.fill, undefined);
   assert.equal(points.mark.stroke, "#ffffff");
+});
+
+// The same cases are in dv-render's numfmt.rs.
+test("values are written in their field's format", () => {
+  const money = { style: "currency" } as const;
+  assert.equal(formatValue(money, 56015341610.729996), "$56,015,341,610.73");
+  assert.equal(formatValue(money, -5), "-$5.00");
+  assert.equal(formatValue(money, 999.999), "$1,000.00");
+  assert.equal(formatValue({ style: "number" }, 1234.5), "1,234.5");
+  assert.equal(formatValue({ style: "number" }, 0), "0");
+  assert.equal(formatValue({ style: "percent" }, 0.1234), "12.3%");
+  assert.equal(formatValue({ ...money, currency: "EUR" }, 12.5), "€12.50");
+  assert.equal(formatValue({ ...money, currency: "JPY" }, 1250), "¥1,250");
+  assert.equal(formatValue({ ...money, currency: "CHF" }, 12.5), "CHF 12.50");
+  assert.equal(formatValue({ ...money, decimals: 0 }, 1234.56), "$1,235");
+  assert.equal(formatValue({ ...money, compact: true }, 108_909_399_603.08), "$108.9B");
+  assert.equal(formatValue({ ...money, compact: true }, 1250), "$1.3K");
+  assert.equal(formatValue({ ...money, compact: true }, 12), "$12.00");
+  assert.equal(cellText(0.1 + 0.2, undefined), "0.3");
+  assert.equal(cellText(null, money), "");
+});
+
+test("the summary and the table use the chart's formats", () => {
+  const spec = bar([
+    { region: "North", total_revenue: 1200 },
+    { region: "South", total_revenue: 5 },
+  ]);
+  const formats = { total_revenue: { style: "currency" } };
+  spec.usermeta = { chart: "bar", x: "region", y: "total_revenue", formats };
+  assert.match(chartSummary(spec), /Highest: North \$1,200\.00, lowest: South \$5\.00/);
+  assert.deepEqual(chartTable(spec).formats, [undefined, { style: "currency" }]);
 });

@@ -18,6 +18,16 @@ export type ChartType =
   | "table";
 
 /** How a chart looks. Each option applies to some chart types; the rest ignore it. */
+/** How a field's numbers are written. */
+export interface NumberFormat {
+  style: "number" | "currency" | "percent";
+  /** ISO 4217 code; US dollars when left out. */
+  currency?: string;
+  decimals?: number;
+  /** 1.2M instead of 1,200,000. */
+  compact?: boolean;
+}
+
 export interface ChartOptions {
   /** Bar: up from the x axis (default) or across. */
   orientation?: "vertical" | "horizontal";
@@ -39,6 +49,8 @@ export interface ChartOptions {
   bins?: number;
   /** Where the legend goes (default right). */
   legend?: "right" | "bottom" | "none";
+  /** How numbers are written, by dataset column. Applies to its values and totals, not to counts. */
+  formats?: Record<string, NumberFormat>;
   /** KPI: show the number on a half-circle gauge. */
   gauge?: boolean;
   /** KPI gauge: the value at the end of the dial (default: a round number above the value). */

@@ -81,7 +81,7 @@ fn waterfall(rendered: &Rendered) -> String {
             .iter()
             .map(|p| p.1)
             .sum();
-        out.push_str(&format!(" Total: {}.", fmt_number(total)));
+        out.push_str(&format!(" Total: {}.", shown(&rendered.table, y, total)));
     }
     out
 }
@@ -116,12 +116,15 @@ fn boxplot(rendered: &Rendered) -> String {
             out.push_str(&format!(
                 " Highest median: {} {}, lowest: {} {}.",
                 hi.label,
-                fmt_number(hi.median),
+                shown(&rendered.table, y, hi.median),
                 lo.label,
-                fmt_number(lo.median)
+                shown(&rendered.table, y, lo.median)
             ));
         } else {
-            out.push_str(&format!(" Median {}.", fmt_number(hi.median)));
+            out.push_str(&format!(
+                " Median {}.",
+                shown(&rendered.table, y, hi.median)
+            ));
         }
     }
     out
@@ -147,7 +150,7 @@ fn categorical(rendered: &Rendered, kind: &str, one: &str, many: &str) -> String
             None => label,
         }
     });
-    push_extremes(&mut out, found);
+    push_extremes(&mut out, table, enc.y.as_deref(), found);
     out
 }
 
@@ -166,10 +169,10 @@ fn scatter(rendered: &Rendered) -> String {
     ) {
         out.push_str(&format!(
             " {x_name} from {} to {}, {y_name} from {} to {}.",
-            fmt_number(x_lo),
-            fmt_number(x_hi),
-            fmt_number(y_lo),
-            fmt_number(y_hi)
+            shown(table, &x_name, x_lo),
+            shown(table, &x_name, x_hi),
+            shown(table, &y_name, y_lo),
+            shown(table, &y_name, y_hi)
         ));
     }
     out
@@ -195,7 +198,7 @@ fn heatmap(rendered: &Rendered) -> String {
             cell_text(row.get(y.unwrap_or(usize::MAX)))
         )
     });
-    push_extremes(&mut out, found);
+    push_extremes(&mut out, table, enc.color.as_deref(), found);
     out
 }
 
@@ -207,8 +210,8 @@ fn histogram(rendered: &Rendered) -> String {
     if let Some((lo, hi)) = range(table, column(table, enc.x.as_deref())) {
         out.push_str(&format!(
             " Values from {} to {}.",
-            fmt_number(lo),
-            fmt_number(hi)
+            shown(table, &x_name, lo),
+            shown(table, &x_name, hi)
         ));
     }
     out
@@ -219,14 +222,18 @@ fn kpi(rendered: &Rendered) -> String {
     let enc = &rendered.encodings;
     let cell =
         column(table, enc.y.as_deref()).and_then(|i| table.rows.first().and_then(|row| row.get(i)));
-    let value = cell.map(|c| cell_text(Some(c))).unwrap_or_default();
+    let name = enc.y.as_deref().unwrap_or_default();
+    let value = match cell {
+        Some(Cell::Number(n)) => shown(table, name, *n),
+        other => cell_text(other),
+    };
     let mut out = format!("{}: {value}.", name_or(&enc.y, "Value"));
     if rendered.options.gauge
         && let Some(Cell::Number(n)) = cell
     {
         out.push_str(&format!(
             " Gauge to {}.",
-            fmt_number(rendered.options.gauge_end(*n))
+            shown(table, name, rendered.options.gauge_end(*n))
         ));
     }
     out
@@ -250,6 +257,14 @@ pub(crate) fn cell_text(cell: Option<&Cell>) -> String {
         Some(Cell::Bool(b)) => b.to_string(),
         Some(Cell::Text(s)) => s.clone(),
         Some(Cell::Time { text, .. }) => text.clone(),
+    }
+}
+
+/// A value of the column `name`, in its format.
+pub(crate) fn shown(table: &Table, name: &str, value: f64) -> String {
+    match table.format_of(name) {
+        Some(format) => crate::numfmt::text(format, value),
+        None => fmt_number(value),
     }
 }
 
@@ -306,12 +321,13 @@ fn extremes(
     Some((high?, low?))
 }
 
-fn push_extremes(out: &mut String, found: Option<Extremes>) {
+fn push_extremes(out: &mut String, table: &Table, field: Option<&str>, found: Option<Extremes>) {
+    let field = field.unwrap_or_default();
     if let Some(((high_label, high), (low_label, low))) = found {
         out.push_str(&format!(
             " Highest: {high_label} {}, lowest: {low_label} {}.",
-            fmt_number(high),
-            fmt_number(low)
+            shown(table, field, high),
+            shown(table, field, low)
         ));
     }
 }

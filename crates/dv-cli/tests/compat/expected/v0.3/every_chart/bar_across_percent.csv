@@ -1,0 +1,13 @@
+region,product,total_revenue
+East,Gadget,270.0
+East,Gizmo,297.0
+East,Widget,100.0
+North,Gadget,150.0
+North,Gizmo,297.0
+North,Widget,287.5
+South,Gadget,90.0
+South,Gizmo,99.0
+South,Widget,187.5
+West,Gadget,120.0
+West,Gizmo,594.0
+West,Widget,187.5

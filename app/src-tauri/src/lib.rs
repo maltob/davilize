@@ -33,6 +33,7 @@ pub fn run() {
             commands::create_sample_report,
             commands::preview_dataset,
             commands::search_dataset,
+            commands::column_values,
             commands::profile_dataset,
             commands::render_visual,
             commands::render_dashboard_visual,

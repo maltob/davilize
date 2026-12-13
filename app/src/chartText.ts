@@ -3,6 +3,8 @@
 // colours. No React or DOM here, so the node tests can run them. The summary wording follows
 // dv-render's summary.rs, so the app and the HTML report describe a chart the same way.
 
+import type { NumberFormat } from "./types";
+
 export type ChartSpec = Record<string, unknown>;
 
 /** Longest summary, in characters. Longer text is cut and ends with "...". */
@@ -20,6 +22,8 @@ export interface ChartTable {
   truncated: boolean;
   /** True for columns whose values are all numbers (or blank), which the table right-aligns. */
   numeric: boolean[];
+  /** How each column's numbers are written, where the chart says. */
+  formats: (NumberFormat | undefined)[];
 }
 
 export interface SpecReading {
@@ -45,6 +49,8 @@ export interface SpecReading {
   color?: string;
   size?: string;
   columns: string[];
+  /** Number formats by field. */
+  formats: Record<string, NumberFormat>;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -64,11 +70,13 @@ export function readSpec(spec: ChartSpec): SpecReading {
   const layers = Array.isArray(spec.layer) ? spec.layer : [];
   const data = rowsOf(spec) ?? [...layers].reverse().map(rowsOf).find((rows) => rows !== null) ?? [];
 
+  const formats = (isRecord(spec.usermeta) && isRecord(spec.usermeta.formats) ? spec.usermeta.formats : {}) as Record<string, NumberFormat>;
+
   // dv-render draws a table as one text column per result column, with a row index to keep order.
   if (isRecord(spec.repeat) && Array.isArray(spec.repeat.column)) {
     const columns = spec.repeat.column.filter((c): c is string => typeof c === "string");
     const rows = [...data].sort((a, b) => Number(a.__row ?? 0) - Number(b.__row ?? 0));
-    return { kind: "table", rows, columns };
+    return { kind: "table", rows, columns, formats };
   }
 
   // dv-render records the chart type and its fields in `usermeta`; layered and pie specs need it.
@@ -79,7 +87,7 @@ export function readSpec(spec: ChartSpec): SpecReading {
     const kind = (kinds as readonly string[]).includes(meta.chart) ? (meta.chart as SpecReading["kind"]) : "other";
     const [x, y, color, size] = [pick("x"), pick("y"), pick("color"), pick("size")];
     const columns = [...new Set([x, y, color, size].filter((c): c is string => Boolean(c)))];
-    return { kind, rows: data, x, y, color, size, columns };
+    return { kind, rows: data, x, y, color, size, columns, formats };
   }
 
   const encoding: Record<string, unknown> = isRecord(spec.encoding) ? spec.encoding : {};
@@ -91,7 +99,7 @@ export function readSpec(spec: ChartSpec): SpecReading {
   const color = fieldOf(encoding.color);
   const size = fieldOf(encoding.size);
   const columns = [...new Set([x, y, color, size].filter((c): c is string => Boolean(c)))];
-  return { kind, rows: data, x, y, color, size, columns };
+  return { kind, rows: data, x, y, color, size, columns, formats };
 }
 
 /** A value as it appears in a table or a summary. Non-finite numbers are blank. */
@@ -101,6 +109,55 @@ export function toCell(value: unknown): CellValue {
   if (typeof value === "string") return value;
   if (typeof value === "boolean") return String(value);
   return JSON.stringify(value);
+}
+
+const SYMBOLS: Record<string, string> = {
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+  JPY: "¥",
+  CNY: "¥",
+  INR: "₹",
+  KRW: "₩",
+  AUD: "A$",
+  CAD: "CA$",
+  BRL: "R$",
+  MXN: "MX$",
+};
+
+const UNITS: [number, string][] = [
+  [1e12, "T"],
+  [1e9, "B"],
+  [1e6, "M"],
+  [1e3, "K"],
+];
+
+/** A value in its field's format. The same rules as dv-render's numfmt::text. */
+export function formatValue(format: NumberFormat, value: number): string {
+  if (!Number.isFinite(value)) return "";
+  const code = format.currency ?? "USD";
+  const money = format.style === "currency";
+  const percent = format.style === "percent";
+  let size = Math.abs(value) * (percent ? 100 : 1);
+  const unit = format.compact && !percent ? UNITS.find(([from]) => size >= from) : undefined;
+  if (unit) size /= unit[0];
+  let places = format.decimals;
+  let trim = false;
+  if (places === undefined) {
+    trim = Boolean(unit) || !money;
+    places = unit || percent ? 1 : money && (code === "JPY" || code === "KRW") ? 0 : 2;
+  }
+  const [whole, fraction = ""] = size.toFixed(places).split(".");
+  const kept = trim ? fraction.replace(/0+$/, "") : fraction;
+  const digits = whole!.replace(/\B(?=(\d{3})+$)/g, ",") + (kept ? `.${kept}` : "");
+  return `${value < 0 ? "-" : ""}${money ? (SYMBOLS[code] ?? `${code} `) : ""}${digits}${percent ? "%" : (unit?.[1] ?? "")}`;
+}
+
+/** A value for a table cell: in its format, or as it is without the noise of binary fractions (0.30000000000000004). */
+export function cellText(value: CellValue, format: NumberFormat | undefined): string {
+  if (value === null) return "";
+  if (typeof value !== "number") return String(value);
+  return format ? formatValue(format, value) : String(Number(value.toPrecision(15)));
 }
 
 /** Up to two decimals, trailing zeros dropped. Matches dv-render's fmt_number. */
@@ -151,22 +208,27 @@ function rangeOf(rows: Record<string, unknown>[], field: string | undefined): [n
   return [Math.min(...values), Math.max(...values)];
 }
 
-function extremesText(found: { high: Extreme; low: Extreme } | undefined): string {
+function extremesText(found: { high: Extreme; low: Extreme } | undefined, show: (value: number) => string): string {
   if (!found) return "";
-  return ` Highest: ${found.high.label} ${formatNumber(found.high.value)}, lowest: ${found.low.label} ${formatNumber(found.low.value)}.`;
+  return ` Highest: ${found.high.label} ${show(found.high.value)}, lowest: ${found.low.label} ${show(found.low.value)}.`;
 }
 
 function summaryText(reading: SpecReading): string {
   const { rows } = reading;
   const n = rows.length;
+  /** Writes values of a field in its format. */
+  const shown = (field: string | undefined) => {
+    const format = field ? reading.formats[field] : undefined;
+    return (value: number) => (format ? formatValue(format, value) : formatNumber(value));
+  };
   switch (reading.kind) {
     case "kpi": {
       const value = rows[0]?.[reading.y ?? ""];
-      return `${reading.y ?? "Value"}: ${value === undefined ? "" : labelOf(value)}.`;
+      return `${reading.y ?? "Value"}: ${value === undefined ? "" : typeof value === "number" ? shown(reading.y)(value) : labelOf(value)}.`;
     }
     case "histogram": {
       const range = rangeOf(rows, reading.x);
-      const spread = range ? ` Values from ${formatNumber(range[0])} to ${formatNumber(range[1])}.` : "";
+      const spread = range ? ` Values from ${shown(reading.x)(range[0])} to ${shown(reading.x)(range[1])}.` : "";
       return `Histogram of ${reading.x ?? "value"}.${spread}`;
     }
     case "boxplot": {
@@ -205,13 +267,13 @@ function summaryText(reading: SpecReading): string {
       const noun = count(n, one, many);
       if (reading.kind === "combo" && reading.size) {
         const found = extremes(rows, reading.y, (row) => labelOf(row[reading.x ?? ""]));
-        return `${kind}: ${reading.y ?? "value"} (bars) and ${reading.size} (line) by ${reading.x ?? "category"}. ${noun}.${extremesText(found)}`;
+        return `${kind}: ${reading.y ?? "value"} (bars) and ${reading.size} (line) by ${reading.x ?? "category"}. ${noun}.${extremesText(found, shown(reading.y))}`;
       }
       const found = extremes(rows, reading.y, (row) => {
         const label = labelOf(row[reading.x ?? ""]);
         return reading.color ? `${label} (${labelOf(row[reading.color])})` : label;
       });
-      return `${kind}: ${reading.y ?? "value"} by ${reading.x ?? "category"}. ${noun}.${extremesText(found)}`;
+      return `${kind}: ${reading.y ?? "value"} by ${reading.x ?? "category"}. ${noun}.${extremesText(found, shown(reading.y))}`;
     }
     case "scatter": {
       const x = reading.x ?? "x";
@@ -220,7 +282,7 @@ function summaryText(reading: SpecReading): string {
       const xr = rangeOf(rows, reading.x);
       const yr = rangeOf(rows, reading.y);
       if (xr && yr) {
-        text += ` ${x} from ${formatNumber(xr[0])} to ${formatNumber(xr[1])}, ${y} from ${formatNumber(yr[0])} to ${formatNumber(yr[1])}.`;
+        text += ` ${x} from ${shown(reading.x)(xr[0])} to ${shown(reading.x)(xr[1])}, ${y} from ${shown(reading.y)(yr[0])} to ${shown(reading.y)(yr[1])}.`;
       }
       return text;
     }
@@ -230,7 +292,7 @@ function summaryText(reading: SpecReading): string {
         reading.color,
         (row) => `${labelOf(row[reading.x ?? ""])}, ${labelOf(row[reading.y ?? ""])}`,
       );
-      return `Heatmap: ${reading.color ?? "value"} by ${reading.x ?? "x"} and ${reading.y ?? "y"}. ${count(n, "cell", "cells")}.${extremesText(found)}`;
+      return `Heatmap: ${reading.color ?? "value"} by ${reading.x ?? "x"} and ${reading.y ?? "y"}. ${count(n, "cell", "cells")}.${extremesText(found, shown(reading.color))}`;
     }
     case "map": {
       const what = reading.y ? count(n, "point", "points") : count(n, "shape", "shapes");
@@ -271,6 +333,7 @@ export function chartTable(spec: ChartSpec): ChartTable {
     totalRows: all.length,
     truncated: all.length > TABLE_MAX_ROWS,
     numeric,
+    formats: reading.columns.map((column) => reading.formats[column]),
   };
 }
 

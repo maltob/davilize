@@ -427,6 +427,12 @@ pub fn search_query_sql(dataset: &str, query: &str, limit: u32) -> String {
     dv_sql::search::query_sql(dataset, query, limit)
 }
 
+/// The query for the values of a column that contain `text`. See `dv_sql::search::values_sql`.
+#[wasm_bindgen]
+pub fn column_values_sql(dataset: &str, column: &str, text: &str, limit: u32) -> String {
+    dv_sql::search::values_sql(dataset, column, text, limit)
+}
+
 /// The select list of the view over a file (`csv`, `geo`, ...): a geo file's geometry is
 /// held as GeoJSON text. See `dv_sql::geo`.
 #[wasm_bindgen]
@@ -551,6 +557,7 @@ fn render_all(
     visuals: &[Visual],
     buffer: &[u8],
     lengths_json: &str,
+    prepare: fn(&Visual, &[RecordBatch]) -> Result<Rendered, dv_render::RenderError>,
 ) -> Result<Vec<Rendered>, String> {
     let lengths: Vec<usize> = parse("lengths", lengths_json)?;
     if lengths.len() != visuals.len() {
@@ -560,7 +567,7 @@ fn render_all(
     visuals
         .iter()
         .zip(&results)
-        .map(|(visual, batches)| dv_render::prepare(visual, batches).map_err(|e| e.to_string()))
+        .map(|(visual, batches)| prepare(visual, batches).map_err(|e| e.to_string()))
         .collect()
 }
 
@@ -586,7 +593,7 @@ pub fn export_html(
                 .iter()
                 .map(|v| dv_core::bind_visual(v, &values).map_err(|e| e.to_string()))
                 .collect::<Result<_, _>>()?;
-            let rendered = render_all(&visuals, results, lengths_json)?;
+            let rendered = render_all(&visuals, results, lengths_json, dv_render::prepare)?;
             dv_render::html_report(&report.name, &rendered, &Scripts::Cdn)
                 .map_err(|e| e.to_string())?
         } else {
@@ -603,7 +610,8 @@ pub fn export_html(
             if all.len() != lengths.len() {
                 return Err("each placed visual needs a query result".into());
             }
-            let mut rendered = render_all(&all, results, lengths_json)?.into_iter();
+            let mut rendered =
+                render_all(&all, results, lengths_json, dv_render::prepare)?.into_iter();
             let mut views = Vec::new();
             for dashboard in planned {
                 let mut charts = Vec::new();
@@ -649,7 +657,12 @@ pub fn xlsx_error(visuals_json: &str, results: &[u8], lengths_json: &str) -> Str
 
 fn xlsx(visuals_json: &str, results: &[u8], lengths_json: &str) -> Result<Vec<u8>, String> {
     let visuals: Vec<Visual> = parse("visuals", visuals_json)?;
-    let rendered = render_all(&visuals, results, lengths_json)?;
+    let rendered = render_all(
+        &visuals,
+        results,
+        lengths_json,
+        dv_render::prepare_for_workbook,
+    )?;
     dv_render::xlsx::workbook(&rendered).map_err(|e| e.to_string())
 }
 

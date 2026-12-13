@@ -45,6 +45,19 @@ pub fn query_sql(dataset: &str, query: &str, limit: u32) -> String {
     )
 }
 
+/// The distinct values of `column`, for choosing a filter's value: those containing `text` in any
+/// letter case, ones that start with it first, then the most common. Columns `value` (as text)
+/// and `count` (rows), at most `limit` rows. Empty (NULL) values are left out.
+pub fn values_sql(dataset: &str, column: &str, text: &str, limit: u32) -> String {
+    let value = format!("CAST({} AS VARCHAR)", quote_ident(column));
+    let text = quote_literal(&text.to_lowercase());
+    format!(
+        "SELECT {value} AS value, count(*) AS count FROM {} WHERE contains(lower({value}), {text}) \
+         GROUP BY 1 ORDER BY starts_with(lower(value), {text}) DESC, 2 DESC, 1 LIMIT {limit}",
+        quote_ident(dataset)
+    )
+}
+
 /// Whether a DuckDB column type holds text the index can search.
 pub fn is_text_type(data_type: &str) -> bool {
     let t = data_type.to_ascii_uppercase();

@@ -56,6 +56,9 @@ const tauriApi = {
     invoke<QueryTable>("preview_dataset", { dataset, limit }),
   searchDataset: (dataset: string, query: string, limit: number) =>
     invoke<QueryTable>("search_dataset", { dataset, query, limit }),
+  /** The most common values of a column that contain `text`: rows of a value and its number of rows. */
+  columnValues: (dataset: string, column: string, text: string, limit: number) =>
+    invoke<QueryTable>("column_values", { dataset, column, text, limit }),
   profileDataset: (dataset: string) => invoke<QueryTable>("profile_dataset", { dataset }),
   /** `values` maps parameter names to the text the user entered; missing names use defaults. */
   renderVisual: (visual: Visual, parameters: Parameter[], values: Record<string, string>) =>

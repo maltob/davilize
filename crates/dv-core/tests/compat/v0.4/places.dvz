@@ -1,0 +1,190 @@
+{
+  "version": 1,
+  "name": "Maps, Excel and text search (0.4)",
+  "sources": [
+    {
+      "name": "book",
+      "type": "file",
+      "path": "sample.xlsx",
+      "format": "xlsx"
+    },
+    {
+      "name": "shapes",
+      "type": "file",
+      "path": "regions.geojson",
+      "format": "geo"
+    }
+  ],
+  "datasets": [
+    {
+      "name": "sales",
+      "source": "book",
+      "calculated_fields": [
+        {
+          "name": "country",
+          "expression": "CASE region WHEN 'North' THEN 'Norway' WHEN 'South' THEN 'Spain' WHEN 'East' THEN 'Poland' ELSE 'Ireland' END"
+        },
+        {
+          "name": "lon",
+          "expression": "units * 2.0"
+        },
+        {
+          "name": "lat",
+          "expression": "40 + units"
+        },
+        {
+          "name": "state",
+          "expression": "CASE region WHEN 'North' THEN 'US-WA' WHEN 'South' THEN 'US-TX' WHEN 'East' THEN 'US-NY' ELSE 'US-CA' END"
+        },
+        {
+          "name": "order_day",
+          "expression": "strftime(order_date AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Tokyo', '%Y-%m-%d')"
+        }
+      ]
+    },
+    {
+      "name": "areas",
+      "source": "shapes",
+      "calculated_fields": [
+        {
+          "name": "area",
+          "expression": "round(ST_Area(ST_GeomFromGeoJSON(geom)), 1)"
+        }
+      ]
+    }
+  ],
+  "visuals": [
+    {
+      "id": "countries",
+      "title": "Revenue by country",
+      "dataset": "sales",
+      "chart": "map",
+      "encodings": {
+        "x": "country",
+        "color": "total_revenue"
+      },
+      "dimensions": [
+        "country"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "hide_basemap": true,
+        "projection": "equal_earth"
+      }
+    },
+    {
+      "id": "states",
+      "title": "Revenue by state",
+      "dataset": "sales",
+      "chart": "map",
+      "encodings": {
+        "x": "state",
+        "color": "total_revenue"
+      },
+      "dimensions": [
+        "state"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "projection": "mercator"
+      }
+    },
+    {
+      "id": "points",
+      "title": "Orders on a map",
+      "dataset": "sales",
+      "chart": "map",
+      "encodings": {
+        "x": "lon",
+        "y": "lat",
+        "color": "region",
+        "size": "revenue"
+      },
+      "dimensions": [],
+      "measures": [],
+      "filters": []
+    },
+    {
+      "id": "shapes",
+      "title": "Areas",
+      "dataset": "areas",
+      "chart": "map",
+      "encodings": {
+        "x": "geom",
+        "color": "area"
+      },
+      "dimensions": [
+        "geom",
+        "region",
+        "area"
+      ],
+      "measures": [],
+      "filters": []
+    },
+    {
+      "id": "found",
+      "title": "Widget orders",
+      "dataset": "sales",
+      "chart": "bar",
+      "encodings": {
+        "x": "region",
+        "y": "total_revenue"
+      },
+      "dimensions": [
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [
+        {
+          "field": "product",
+          "op": "matches",
+          "values": [
+            "widgets"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tokyo_days",
+      "title": "Revenue by day in Tokyo",
+      "dataset": "sales",
+      "chart": "line",
+      "encodings": {
+        "x": "order_day",
+        "y": "total_revenue"
+      },
+      "dimensions": [
+        "order_day"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": []
+    }
+  ],
+  "parameters": []
+}

@@ -27,6 +27,7 @@ import { AxisShelves, MarksCard, ShelvesHint } from "./components/Shelves";
 import { canRedo, canUndo, createHistory, push, redo, redoLabel, replace, undo, undoLabel, type History } from "./history";
 import { bumpDataVersion, useDatasetTable, useRender } from "./hooks";
 import {
+  inheritFormats,
   addJoinedDataset,
   applySlots,
   autoTitle,
@@ -307,6 +308,8 @@ export default function App() {
   const [webDialog, setWebDialog] = useState(false);
   /** A linked folder the browser must be allowed to read again before the draft reopens. */
   const [folderPrompt, setFolderPrompt] = useState<string | null>(null);
+  /** Why the unsaved report from last time could not be reopened. It is kept until it is, or is discarded. */
+  const [restoreError, setRestoreError] = useState<string | null>(null);
   const [databaseDialog, setDatabaseDialog] = useState(false);
 
   /**
@@ -381,7 +384,7 @@ export default function App() {
   }
 
   function updateDraft(change: (visual: Visual) => Visual) {
-    setDraft((current) => (current ? change(current) : current));
+    setDraft((current) => (current ? inheritFormats(current, change(current), report.visuals) : current));
   }
 
   function setSlot(slot: Slot, pill: Pill | null) {
@@ -768,19 +771,33 @@ export default function App() {
     });
   }
 
+  /** Reopens the unsaved report kept from the last visit. What stops it is shown with ways on. */
+  async function restoreUnsaved() {
+    // The prompts stay until the result is in: without one, autosave would take the kept draft
+    // for an old one and delete it.
+    try {
+      const restored = await restoreDraft(() => setBusy("Reopening your unsaved report"));
+      setRestoreError(null);
+      setFolderPrompt(restored && "folder" in restored ? restored.folder : null);
+      if (!restored || "folder" in restored) return;
+      showOpened(restored.opened, restored.path, true);
+      notify("Your unsaved changes from last time are back.");
+    } catch (e) {
+      setFolderPrompt(null);
+      setRestoreError(toApiError(e).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   /** After a reload: allows reading the linked folder again, then reopens the unsaved report. */
   async function reconnectAndRestore() {
-    if (!(await reconnectFolder())) return;
-    setFolderPrompt(null);
-    try {
-      const restored = await restoreDraft();
-      if (restored && "opened" in restored) {
-        showOpened(restored.opened, restored.path, true);
-        notify("Your unsaved changes from last time are back.");
-      }
-    } catch (e) {
-      notify(`Your unsaved changes from last time could not be reopened: ${toApiError(e).message}`, "error");
-    }
+    if (await reconnectFolder()) await restoreUnsaved();
+  }
+
+  /** Takes the unsaved report's data files again, then reopens it. */
+  async function chooseAndRestore() {
+    if (await pickDataFiles()) await restoreUnsaved();
   }
 
   async function openReport() {
@@ -849,33 +866,24 @@ export default function App() {
   // visit, since a saved report is a download the page cannot write over. Nothing is kept or
   // cleared until the previous visit's work has been looked for, so it is not thrown away first.
   const [draftChecked, setDraftChecked] = useState(!isWeb);
+  // Until then nothing may be added or opened: reading the same files twice at once fails.
+  const working = busy !== null || !draftChecked;
   useEffect(() => {
     if (!isWeb) return;
-    restoreDraft()
-      .then((restored) => {
-        if (!restored) return;
-        if ("folder" in restored) {
-          setFolderPrompt(restored.folder);
-          return;
-        }
-        showOpened(restored.opened, restored.path, true);
-        notify("Your unsaved changes from last time are back.");
-      })
-      .catch((e) => notify(`Your unsaved changes from last time could not be reopened: ${toApiError(e).message}`, "error"))
-      .finally(() => setDraftChecked(true));
+    void restoreUnsaved().finally(() => setDraftChecked(true));
     // Once, on the first visit to the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    // While the linked folder waits to be allowed again, the kept draft stays as it is.
-    if (!isWeb || !draftChecked || folderPrompt) return;
+    // While the last visit's work waits to be reopened, the kept draft stays as it is.
+    if (!isWeb || !draftChecked || folderPrompt || restoreError) return;
     if (!reportDirty) {
       void clearDraft();
       return;
     }
     const timer = window.setTimeout(() => void writeDraft(report, reportPath), 300);
     return () => window.clearTimeout(timer);
-  }, [draftChecked, report, reportPath, reportDirty, folderPrompt]);
+  }, [draftChecked, report, reportPath, reportDirty, folderPrompt, restoreError]);
 
   async function saveReport(asNew: boolean) {
     let path = reportPath;
@@ -1015,7 +1023,7 @@ export default function App() {
           className="flex w-full items-center gap-2 overflow-x-auto pb-1 *:shrink-0 *:whitespace-nowrap md:ml-auto md:w-auto md:flex-wrap md:overflow-visible md:pb-0"
         >
           <FileMenu
-            busy={busy !== null}
+            busy={working}
             items={[
               { label: "Open report", onSelect: openReport },
               {
@@ -1074,7 +1082,7 @@ export default function App() {
             menuLabel="Export as"
             align="right"
             className={`${button} inline-flex items-center gap-1.5`}
-            disabled={busy !== null || report.visuals.length === 0 || paramsBlocked}
+            disabled={working || report.visuals.length === 0 || paramsBlocked}
             title={
               paramsBlocked
                 ? "Fix the parameter values to export"
@@ -1088,7 +1096,7 @@ export default function App() {
             Export
             <Icon name="chevronDown" size={13} className="text-muted" />
           </MenuButton>
-          <button type="button" className={primary} onClick={() => saveReport(false)} disabled={busy !== null}>
+          <button type="button" className={primary} onClick={() => saveReport(false)} disabled={working}>
             Save
           </button>
         </div>
@@ -1136,7 +1144,7 @@ export default function App() {
             sources={report.sources}
             schemas={schemas}
             active={activeDataset}
-            busy={busy !== null}
+            busy={working}
             onSelect={selectDataset}
             onAddFiles={() => addFiles()}
             onAddWeb={() => setWebDialog(true)}
@@ -1191,7 +1199,7 @@ export default function App() {
                       onOpenReport={openReport}
                       onOpenSample={openSample}
                       onOpenStored={openReportAt}
-                      busy={busy !== null}
+                      busy={working}
                     />
                   )}
                 </div>
@@ -1575,6 +1583,33 @@ export default function App() {
             onClick={() => setFolderPrompt(null)}
           >
             Discard them
+          </button>
+        </div>
+      )}
+      {restoreError && (
+        <div
+          role="region"
+          aria-label="Unsaved report"
+          className="fixed inset-x-0 bottom-4 z-40 mx-auto flex w-fit max-w-[min(90vw,52rem)] flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-4 py-3 text-sm shadow-lg"
+        >
+          <p className="min-w-60 flex-1 break-words">
+            Your unsaved report from last time could not be reopened. It is still kept here. {restoreError}
+          </p>
+          <button
+            type="button"
+            disabled={working}
+            className="min-h-9 rounded-md bg-accent px-3 text-sm font-semibold text-accent-text hover:opacity-90 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            onClick={() => void chooseAndRestore()}
+          >
+            Choose its data files
+          </button>
+          <button
+            type="button"
+            disabled={working}
+            className="min-h-9 rounded-md border border-border px-3 text-sm hover:bg-surface-2 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            onClick={() => setRestoreError(null)}
+          >
+            Discard it
           </button>
         </div>
       )}

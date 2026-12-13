@@ -58,6 +58,7 @@ pub fn run(report_path: &Path, out_dir: &Path, opts: &Options, log: &Log) -> Cli
         .iter()
         .any(|f| f.engine_format().is_none() && (*f != DataOutput::Html || html_from_visuals));
     let mut rendered = Vec::new();
+    let mut sheets = Vec::new();
     for visual in &report.visuals {
         let bound = dv_core::bind_visual(visual, &values).map_err(param_error)?;
         let sql = engine.compile(&bound)?;
@@ -75,6 +76,10 @@ pub fn run(report_path: &Path, out_dir: &Path, opts: &Options, log: &Log) -> Cli
             let batches = engine.query(&sql)?;
             let item = dv_render::prepare(&bound, &batches)?;
             write_visual_graphics(&item, formats, out_dir, log)?;
+            if formats.contains(&DataOutput::Xlsx) {
+                // A workbook lists more rows than a chart draws.
+                sheets.push(dv_render::prepare_for_workbook(&bound, &batches)?);
+            }
             rendered.push(item);
         }
     }
@@ -133,12 +138,12 @@ pub fn run(report_path: &Path, out_dir: &Path, opts: &Options, log: &Log) -> Cli
         }
     }
     if formats.contains(&DataOutput::Xlsx) {
-        let bytes = dv_render::xlsx::workbook(&rendered)?;
+        let bytes = dv_render::xlsx::workbook(&sheets)?;
         let path = out_dir.join(format!("{stem}.xlsx"));
         write_output(&path, &bytes)?;
         log.info(
-            &format!("wrote {} ({} sheets)", path.display(), rendered.len()),
-            json!({"path": path.display().to_string(), "sheets": rendered.len()}),
+            &format!("wrote {} ({} sheets)", path.display(), sheets.len()),
+            json!({"path": path.display().to_string(), "sheets": sheets.len()}),
         );
     }
     log.info(

@@ -73,7 +73,10 @@ export async function listStored(): Promise<{ name: string; file: File }[]> {
   try {
     for await (const [key, handle] of dir.entries()) {
       if (handle.kind !== "file") continue;
-      found.push({ name: decode(key), file: await handle.getFile() });
+      const file: File = await handle.getFile();
+      // A copy that was cut short (the page closed while a large file was being stored, or the
+      // browser ran out of room) is left empty. It is not the file, so it counts as missing.
+      if (file.size > 0) found.push({ name: decode(key), file });
     }
   } catch {
     // A partial list is better than none.

@@ -793,6 +793,27 @@ pub fn search(
     table_from_batches(columns, &batches)
 }
 
+/// The most common values of a column that contain `text`, for choosing a filter's value:
+/// columns `value` and `count` (capped at [`MAX_PREVIEW_ROWS`]).
+pub fn column_values(
+    engine: &Engine,
+    dataset: &str,
+    column: &str,
+    text: &str,
+    limit: u32,
+) -> Result<QueryTable, ApiError> {
+    let head = |name: &str, data_type: &str| ColumnHead {
+        name: name.into(),
+        data_type: data_type.into(),
+    };
+    let limit = limit.clamp(1, MAX_PREVIEW_ROWS);
+    let batches = engine.column_values(dataset, column, text, limit)?;
+    table_from_batches(
+        vec![head("value", "VARCHAR"), head("count", "BIGINT")],
+        &batches,
+    )
+}
+
 /// DuckDB's `SUMMARIZE` for a dataset: one row per column with its statistics.
 pub fn profile(engine: &Engine, dataset: &str) -> Result<QueryTable, ApiError> {
     let batches = engine.profile(dataset)?;
@@ -915,6 +936,23 @@ fn render_all(
         .visuals
         .iter()
         .map(|visual| render_one(engine, visual, values))
+        .collect()
+}
+
+/// Every visual with as many rows as a workbook lists, which is more than a chart draws.
+fn render_sheets(
+    engine: &Engine,
+    report: &Report,
+    values: &ParamValues,
+) -> Result<Vec<Rendered>, ApiError> {
+    report
+        .visuals
+        .iter()
+        .map(|visual| {
+            let bound = dv_core::bind_visual(visual, values)?;
+            let batches = engine.run_visual(&bound)?;
+            Ok(dv_render::prepare_for_workbook(&bound, &batches)?)
+        })
         .collect()
 }
 
@@ -1047,7 +1085,7 @@ pub fn export_report_with(
             files.push(path.display().to_string());
         }
         ExportFormat::Xlsx => {
-            let rendered = render_all(engine, report, &bound)?;
+            let rendered = render_sheets(engine, report, &bound)?;
             let bytes = dv_render::xlsx::workbook(&rendered)?;
             let path = dir.join(format!("{stem}.xlsx"));
             write_file(&path, &bytes)?;

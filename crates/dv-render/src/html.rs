@@ -14,7 +14,7 @@
 
 use serde_json::{Value, json};
 
-use crate::summary::{cell_text, chart_summary};
+use crate::summary::{cell_text, chart_summary, shown};
 use crate::table::{Cell, Table};
 use crate::{RenderError, Rendered};
 
@@ -180,7 +180,7 @@ pub fn data_table(table: &Table) -> String {
     out.push_str("</tr></thead>\n<tbody>\n");
     for row in table.rows.iter().take(DATA_TABLE_ROWS) {
         out.push_str("<tr>");
-        for cell in row {
+        for (column, cell) in table.columns.iter().zip(row) {
             let class = if matches!(cell, Cell::Number(_)) {
                 " class=\"num\""
             } else {
@@ -188,7 +188,10 @@ pub fn data_table(table: &Table) -> String {
             };
             out.push_str(&format!(
                 "<td{class}>{}</td>",
-                escape_html(&cell_text(Some(cell)))
+                escape_html(&match cell {
+                    Cell::Number(n) => shown(table, &column.name, *n),
+                    other => cell_text(Some(other)),
+                })
             ));
         }
         out.push_str("</tr>\n");

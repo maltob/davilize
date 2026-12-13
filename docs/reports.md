@@ -6,7 +6,7 @@ A report is one JSON file, version 1. Output is deterministic (pretty-printed, f
 
 A report saved by any earlier release opens in every later one, and saving it again keeps every field and value. Within file version 1, changes are additive only: a new field is optional, has a default, and is left out when unused. Removing or renaming a field, changing what a value means, or making a field required needs a new file version, and that release must still open version 1 files.
 
-`crates/dv-core/tests/compat/` holds reports exactly as each release wrote them (`v0.1/`, `v0.3/`, ...), and the `compat` test opens and re-saves every one. Never edit those files; when a release adds report features, add a folder for it with a report that uses them.
+`crates/dv-core/tests/compat/` holds reports exactly as each release wrote them (`v0.1/`, `v0.3/`, ...), and the `compat` test opens and re-saves every one. Never edit those files; when a release adds report features, add a folder for it with a report that uses them. The command line's `compat` test (`crates/dv-cli/tests/compat.rs`) also runs the reports whose data is in local files, and checks that every chart still draws and gives the same rows as before.
 
 Reports never contain secrets. A database or signed-in web source holds only a connection reference name. The CLI resolves it from the environment variable `DAVILIZE_CONN_<NAME>` (upper-cased, `-` as `_`); the desktop app reads that variable too, and otherwise asks once and keeps the secret in the system keychain (Windows Credential Manager, macOS Keychain, the Linux kernel keyring).
 
@@ -165,6 +165,8 @@ The allowlist lives in `crates/dv-engine/src/calc.rs`. Change this document and 
 
 - `chart`: `bar`, `line`, `area`, `combo`, `pie`, `treemap`, `scatter`, `histogram`, `boxplot`, `heatmap`, `waterfall`, `map`, `kpi`, `table`.
   - `map`: shapes, when `x` is the `geom` column of a `geo` source or names places: countries (by name, ISO 3166-1 alpha-2 or alpha-3 code, or numeric code) or states and provinces of the United States, Canada, Australia, Brazil, China, India, Indonesia, Russia and South Africa (by name, ISO 3166-2 code such as `US-CA`, or short code such as `CA`). The column decides: whichever kind more of its values name, and a short code shared by several countries goes to the country most of the column is in. Values that name no place are left out; or points, with longitude on `x` and latitude on `y`. `color` and `size` are optional. Drawn in a Mercator projection fitted to the data, over world country outlines from Natural Earth (public domain), finer when the map shows less than about a continent.
+  - `scatter`: `x` against `y`, with optional `color` and `size`. Past 10,000 points a sample is drawn. It always includes the lowest and highest `x`, `y` and `size` of each colour (of the whole chart when there are very many colours) and any point that stands apart from the others; the rest are spread over the rows. A note under the title says how many are shown.
+  - `boxplot`: the median, quartiles and outliers of `y`, with one box per value of `x`. Past 50,000 rows they come from a sample that always includes each box's lowest and highest values.
   - `pie`: the category is `x` and the slice size `y`; past 6 slices the smallest are summed as "Other".
   - `kpi`: one measure on `y`, shown as a single number (or a gauge, see `options`).
   - `combo`: bars for the measure on `y` and a line, on its own axis, for the measure on `size`, by the category on `x`.
@@ -181,6 +183,7 @@ The allowlist lives in `crates/dv-engine/src/calc.rs`. Change this document and 
   - `donut`: `true` draws a ring (pie). `bins`: about how many bins (histogram, default 20).
   - `gauge`: `true` shows a KPI on a half-circle dial; `gauge_max` sets its end (default: a round number at or above the value).
   - `legend`: `right` (default), `bottom` or `none`.
+  - `formats`: how numbers are written, by dataset column, for example `{ "revenue": { "style": "currency", "currency": "EUR" } }`. `style` is `number`, `currency` or `percent` (0.25 is written 25%). `currency` is a three-letter code (default `USD`), `decimals` is 0 to 6 (default: what suits the style) and `compact: true` shortens large numbers (1.2M). A column's format applies to its values and to their sum, average, minimum and maximum, not to a count. Axes shorten numbers from a million in any case. CSV and Parquet exports keep plain numbers; `twb` and Power BI exports leave formats out.
 - `agg`: `sum`, `avg`, `min`, `max`, `count`, `count_distinct`. Without an alias, the output column is `<agg>_<field>`.
 - `sort.direction`: `asc` (default) or `desc`. Grouped results are tie-broken by the dimensions, so row order is stable.
 - `limit`: a number, or `{"param": "name"}`.

@@ -765,6 +765,17 @@ impl Engine {
         self.query(&dv_sql::search::query_sql(dataset, query, limit))
     }
 
+    /// The most common values of a column that contain `text`, with their number of rows.
+    pub fn column_values(
+        &self,
+        dataset: &str,
+        column: &str,
+        text: &str,
+        limit: u32,
+    ) -> Result<Vec<RecordBatch>, EngineError> {
+        self.query(&dv_sql::search::values_sql(dataset, column, text, limit))
+    }
+
     /// Runs DuckDB's `SUMMARIZE` over a relation (per-column statistics).
     pub fn profile(&self, relation: &str) -> Result<Vec<RecordBatch>, EngineError> {
         self.query(&format!("SUMMARIZE {}", sql::quote_ident(relation)))

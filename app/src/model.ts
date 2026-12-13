@@ -16,6 +16,7 @@ import type {
   JoinKind,
   Limit,
   Measure,
+  NumberFormat,
   ParamRef,
   ParamType,
   Parameter,
@@ -216,6 +217,41 @@ export function switchChart(visual: Visual, chart: Visual["chart"], options = vi
   if (next.sort && !outputNames(next).includes(next.sort.by)) next.sort = null;
   if (!next.options || Object.keys(next.options).length === 0) delete next.options;
   return next;
+}
+
+/** The chart's fields whose numbers can be given a format: measures other than counts, and raw values. */
+export function formattableFields(visual: Visual): string[] {
+  const slots = slotsFromVisual(visual);
+  const fields = SLOTS.flatMap(({ key }) => {
+    const pill = slots[key];
+    return pill?.kind === "measure" && pill.agg !== "count" && pill.agg !== "count_distinct" ? [pill.field] : [];
+  });
+  return [...new Set(fields)];
+}
+
+/** The visual with a field's number format set, or back to automatic. */
+export function withFormat(visual: Visual, field: string, format: NumberFormat | undefined): Visual {
+  const formats = { ...visual.options?.formats };
+  // Settings left at their default are not written, so the file stays small.
+  if (format) formats[field] = JSON.parse(JSON.stringify(format)) as NumberFormat;
+  else delete formats[field];
+  const { formats: _, ...rest } = visual.options ?? {};
+  return { ...visual, options: Object.keys(formats).length > 0 ? { ...rest, formats } : rest };
+}
+
+/**
+ * `next` with fields that were just added to the chart written as another chart over the same
+ * dataset writes them, so money is set up once.
+ */
+export function inheritFormats(previous: Visual, next: Visual, others: Visual[]): Visual {
+  const before = formattableFields(previous);
+  let result = next;
+  for (const field of formattableFields(next)) {
+    if (before.includes(field) || next.options?.formats?.[field]) continue;
+    const format = others.find((v) => v.id !== next.id && v.dataset === next.dataset && v.options?.formats?.[field]);
+    if (format) result = withFormat(result, field, format.options!.formats![field]);
+  }
+  return result;
 }
 
 /** Writes the shelves into a visual's encodings, dimensions and measures. Other fields are kept. */

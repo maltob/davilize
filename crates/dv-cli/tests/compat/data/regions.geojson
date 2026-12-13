@@ -1,0 +1,9 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    { "type": "Feature", "properties": { "region": "North" }, "geometry": { "type": "Polygon", "coordinates": [[[-10, 50], [10, 50], [10, 60], [-10, 60], [-10, 50]]] } },
+    { "type": "Feature", "properties": { "region": "South" }, "geometry": { "type": "Polygon", "coordinates": [[[-10, 30], [10, 30], [10, 40], [-10, 40], [-10, 30]]] } },
+    { "type": "Feature", "properties": { "region": "East" }, "geometry": { "type": "Polygon", "coordinates": [[[10, 40], [25, 40], [25, 50], [10, 50], [10, 40]]] } },
+    { "type": "Feature", "properties": { "region": "West" }, "geometry": { "type": "Polygon", "coordinates": [[[-25, 40], [-10, 40], [-10, 50], [-25, 50], [-25, 40]]] } }
+  ]
+}

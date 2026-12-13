@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "name": "Files read from URLs (0.6)",
+  "sources": [
+    {
+      "name": "remote_sales",
+      "type": "file",
+      "path": "https://example.com/data/sales.parquet",
+      "format": "parquet"
+    },
+    {
+      "name": "remote_csv",
+      "type": "file",
+      "path": "http://example.com/regions.csv",
+      "format": "csv"
+    },
+    {
+      "name": "bucket",
+      "type": "file",
+      "path": "s3://example-bucket/2026/orders.json",
+      "format": "json"
+    }
+  ],
+  "datasets": [
+    {
+      "name": "sales",
+      "source": "remote_sales",
+      "joins": [
+        {
+          "with": "remote_csv",
+          "kind": "left",
+          "on": [
+            {
+              "left": "region",
+              "right": "region"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orders",
+      "source": "bucket"
+    }
+  ],
+  "visuals": [
+    {
+      "id": "by_region",
+      "title": "Revenue by region",
+      "dataset": "sales",
+      "chart": "bar",
+      "encodings": {
+        "x": "region",
+        "y": "total_revenue"
+      },
+      "dimensions": [
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": []
+    },
+    {
+      "id": "by_manager",
+      "title": "Revenue by manager",
+      "dataset": "sales",
+      "chart": "pie",
+      "encodings": {
+        "x": "manager",
+        "y": "total_revenue"
+      },
+      "dimensions": [
+        "manager"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum",
+          "alias": "total_revenue"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "donut": true
+      }
+    }
+  ],
+  "parameters": [],
+  "dashboards": [
+    {
+      "id": "main",
+      "title": "Main",
+      "columns": 12,
+      "row_height": 80,
+      "items": [
+        {
+          "visual": "by_region",
+          "x": 0,
+          "y": 0,
+          "w": 6,
+          "h": 4
+        },
+        {
+          "visual": "by_manager",
+          "x": 6,
+          "y": 0,
+          "w": 6,
+          "h": 4
+        }
+      ],
+      "filters": [
+        {
+          "field": "region",
+          "op": "in",
+          "values": [
+            "North",
+            "South"
+          ]
+        }
+      ]
+    }
+  ]
+}

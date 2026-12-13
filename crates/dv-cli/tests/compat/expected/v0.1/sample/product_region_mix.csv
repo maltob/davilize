@@ -1,0 +1,10 @@
+product,region,total_revenue,orders
+Gizmo,West,594.0,2
+Gizmo,North,297.0,2
+Widget,North,287.5,3
+Widget,South,187.5,2
+Widget,West,187.5,2
+Gadget,North,150.0,1
+Gadget,West,120.0,1
+Gizmo,South,99.0,1
+Gadget,South,90.0,2

@@ -151,6 +151,23 @@ pub async fn search_dataset(
     .await
 }
 
+/// The most common values of a column that contain `text`, offered for a filter.
+#[tauri::command]
+pub async fn column_values(
+    state: Shared<'_>,
+    dataset: String,
+    column: String,
+    text: String,
+    limit: u32,
+) -> Result<QueryTable, ApiError> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let engine = state.lock_engine()?;
+        service::column_values(&engine, &dataset, &column, &text, limit)
+    })
+    .await
+}
+
 /// Per-column statistics (DuckDB `SUMMARIZE`) for a dataset.
 #[tauri::command]
 pub async fn profile_dataset(state: Shared<'_>, dataset: String) -> Result<QueryTable, ApiError> {
