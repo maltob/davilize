@@ -96,6 +96,12 @@ export function ShowTableToggle({
 }
 
 /**
+ * Charts with more rows than this are drawn on a canvas: one element instead of one per mark,
+ * which draws and resizes faster. Smaller ones stay SVG, sharp at any zoom.
+ */
+const CANVAS_ROWS = 5000;
+
+/**
  * Draws a Vega-Lite spec produced by dv-render. With `showTable`, the chart is swapped
  * for an HTML table of the same values. A table chart is always shown as a table.
  * `label`, when given, is a caption above the table; leave it out where the page
@@ -124,6 +130,7 @@ export function ChartView({
   const [error, setError] = useState<string | null>(null);
   const isTable = useMemo(() => isTableSpec(spec), [spec]);
   const summary = useMemo(() => chartSummary(spec), [spec]);
+  const renderer = useMemo(() => (readSpec(spec).rows.length > CANVAS_ROWS ? "canvas" : "svg"), [spec]);
   const drawn = !isTable && !showTable;
   const theme = useThemeVersion();
   // Maps are drawn at the container's width in pixels (see fitWidth), so they redraw when it
@@ -148,7 +155,7 @@ export function ChartView({
     const themed = fitWidth(themedSpec(spec, chartThemeConfig(colours), colours), element.clientWidth) as VisualizationSpec;
     // The interpreter evaluates Vega expressions without eval, which the desktop app's
     // Content Security Policy (script-src 'self') forbids.
-    embed(element, themed, { actions: false, renderer: "svg", ast: true, expr: expressionInterpreter })
+    embed(element, themed, { actions: false, renderer, ast: true, expr: expressionInterpreter })
       .then((embedded) => {
         if (!current) {
           embedded.finalize();
@@ -172,7 +179,7 @@ export function ChartView({
       current = false;
       result?.finalize();
     };
-  }, [spec, drawn, theme, mapWidth, pickable]);
+  }, [spec, drawn, theme, mapWidth, pickable, renderer]);
 
   return (
     <div className="flex flex-col gap-2">

@@ -1,4 +1,5 @@
-// A tiny static file server for the browser tests: `node e2e/serve.mjs <folder> <port>`.
+// A tiny static file server for the browser tests: `node e2e/serve.mjs <folder> <port>`. With
+// ISOLATED=1 it sends the headers that allow threads, as a host that reads `_headers` does.
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
@@ -35,6 +36,10 @@ createServer((request, response) => {
     "Access-Control-Allow-Origin": "*",
     "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
     "Cache-Control": "no-store",
+    ...(process.env.ISOLATED && {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    }),
   });
   createReadStream(file).pipe(response);
 }).listen(port, "127.0.0.1", () => console.log(`serving ${root} on http://127.0.0.1:${port}`));

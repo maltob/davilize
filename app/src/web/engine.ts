@@ -81,6 +81,14 @@ export function needsInet(dataset: Dataset): boolean {
 /** Files a Shapefile reads beside its .shp, by extension. */
 const SHAPEFILE_PARTS = ["shx", "dbf", "prj", "cpg"];
 
+/**
+ * File bytes read into tables per report; files past it are read from disk by every query instead.
+ * The browser gives DuckDB about 3 GB, and a CSV takes roughly its own size in memory.
+ */
+const LOAD_LIMIT = 1_000_000_000;
+/** What a file's size is multiplied by to guess what it takes in memory (an .xlsx is compressed). */
+const LOAD_WEIGHT = { csv: 1, json: 1, geo: 2, xlsx: 10 } as const;
+
 /** How many rows of a text column are looked at (the same number as dv_sql::infer::SAMPLE_ROWS). */
 const INFER_SAMPLE_ROWS = 100;
 // PNG and PDF export draw charts in Rust, which has no system fonts in a browser. The site ships
@@ -107,6 +115,17 @@ function loadFonts(): Promise<void> {
 /** True for a file source read from the web (http, https or s3) rather than a chosen file. */
 export function isRemote(path: string): boolean {
   return /^(https?|s3):\/\//i.test(path);
+}
+
+/** A URL's size in bytes, or null when the server does not say. */
+async function remoteSize(url: string): Promise<number | null> {
+  try {
+    const response = await fetch(url, { method: "HEAD" });
+    const length = response.ok ? Number(response.headers.get("Content-Length")) : 0;
+    return length > 0 ? length : null;
+  } catch {
+    return null;
+  }
 }
 
 const READERS = {
@@ -142,6 +161,8 @@ class WebEngine {
   private cleanup: string[] = [];
   /** Names of database sources: they expose several tables, so a dataset needs SQL to pick one. */
   private databaseSources = new Set<string>();
+  /** Estimated bytes per source that was read into a table, counted against LOAD_LIMIT. */
+  private loaded = new Map<string, number>();
 
   private async run(sql: string): Promise<any> {
     const { conn } = await duck();
@@ -224,18 +245,57 @@ class WebEngine {
         }
       }
       const select = (await wasm()).source_select_list(source.format);
-      await conn.query(
-        `CREATE OR REPLACE VIEW ${view} AS SELECT ${select} FROM ${READERS[source.format]}(${literal(name)})`,
+      const size = entry instanceof File ? entry.size : entry.length;
+      await this.registerReader(
+        source.name,
+        `SELECT ${select} FROM ${READERS[source.format]}(${literal(name)})`,
+        source.format,
+        size,
       );
-      if (source.format === "csv") await this.refineCsvTypes(source.name, name);
     }
     if (!this.views.includes(source.name)) this.views.push(source.name);
   }
 
   /**
+   * Creates a source's view over `select`, which reads its file. The rows are first read into a
+   * table, so the file is parsed once and not again by every chart. Parquet is left as it is
+   * (DuckDB reads only the columns and row groups a query needs), and so is a file that is too
+   * large for memory, or whose size is not known.
+   */
+  private async registerReader(
+    name: string,
+    select: string,
+    format: keyof typeof READERS,
+    size: number | null,
+  ): Promise<void> {
+    const table = format === "parquet" || size === null ? null : await this.load(name, select, size * LOAD_WEIGHT[format]);
+    const from = table ? `SELECT * FROM ${quote(table)}` : select;
+    await this.run(`CREATE OR REPLACE VIEW ${quote(name)} AS ${from}`);
+    if (format === "csv") await this.refineCsvTypes(name, from, table);
+  }
+
+  /** Reads `select` into a table and returns its name, or null when it does not fit or cannot be read whole. */
+  private async load(name: string, select: string, bytes: number): Promise<string | null> {
+    this.loaded.delete(name);
+    const used = [...this.loaded.values()].reduce((sum, n) => sum + n, 0);
+    if (used + bytes > LOAD_LIMIT) return null;
+    const table = `${name}__rows`;
+    try {
+      await this.run(`CREATE OR REPLACE TABLE ${quote(table)} AS ${select}`);
+    } catch {
+      // Out of memory, or a row the reader rejects: read the file per query, which reports the
+      // error only for a chart that meets it.
+      return null;
+    }
+    this.cleanup.push(`DROP TABLE IF EXISTS ${quote(table)}`);
+    this.loaded.set(name, bytes);
+    return table;
+  }
+
+  /**
    * A Parquet, CSV or JSON file at a URL. DuckDB-Wasm reads it over HTTP itself, Parquet in byte
-   * ranges, so a query downloads only the columns and row groups it needs. The server must allow
-   * requests from other sites (CORS).
+   * ranges, so a query downloads only the columns and row groups it needs; CSV and JSON are read into
+   * a table once. The server must allow requests from other sites (CORS).
    */
   private async registerRemote(name: string, url: string, format: string): Promise<void> {
     if (format !== "parquet" && format !== "csv" && format !== "json") {
@@ -243,7 +303,8 @@ class WebEngine {
     }
     const view = quote(name);
     try {
-      await this.run(`CREATE OR REPLACE VIEW ${view} AS SELECT * FROM ${READERS[format]}(${literal(url)})`);
+      const size = format === "parquet" ? null : await remoteSize(url);
+      await this.registerReader(name, `SELECT * FROM ${READERS[format]}(${literal(url)})`, format, size);
       await this.describe(`SELECT * FROM ${view}`);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
@@ -252,16 +313,16 @@ class WebEngine {
         `Cannot read ${url} for '${name}'. The server may not allow requests from a web page (CORS), or it cannot be reached; the desktop app reads any site. (${reason})`,
       );
     }
-    if (format === "csv") await this.refineCsvTypes(name, url);
     if (!this.views.includes(name)) this.views.push(name);
   }
 
   /**
    * Reads text columns of a CSV as numbers or dates when their first rows say so and the whole column reads ("$1,234.50",
    * "12%", "n/a" among numbers, "Jan 5, 2025"). DuckDB has already typed everything else. The
-   * rules live in dv-sql (the desktop engine uses the same ones).
+   * rules live in dv-sql (the desktop engine uses the same ones). `select` is what the view reads;
+   * when that is `table`, its columns are converted once, in place.
    */
-  private async refineCsvTypes(sourceName: string, file: string): Promise<void> {
+  private async refineCsvTypes(sourceName: string, select: string, table: string | null): Promise<void> {
     const view = quote(sourceName);
     const text = (await this.describe(`SELECT * FROM ${view}`)).filter((c) => c.type === "VARCHAR").map((c) => c.name);
     if (text.length === 0) return;
@@ -272,7 +333,7 @@ class WebEngine {
       values: rows.map((row: any) => (row[column] === null ? null : String(row[column]))),
     }));
     const w = await wasm();
-    const { converted } = unwrap<{ converted: { part: string; unreadable: string }[] }>(
+    const { converted } = unwrap<{ converted: { column: string; part: string; expr: string; unreadable: string }[] }>(
       w.infer_types(JSON.stringify(samples)),
     );
     if (converted.length === 0) return;
@@ -282,9 +343,19 @@ class WebEngine {
     );
     const failures = counts.toArray()[0];
     const kept = converted.filter((_, i) => Number(failures[`c${i}`]) === 0);
-    if (kept.length > 0) {
+    if (kept.length === 0) return;
+    if (table) {
+      for (const { column, expr } of kept) {
+        const [type] = await this.describe(`SELECT ${expr} AS v FROM ${quote(table)}`);
+        await this.run(
+          `ALTER TABLE ${quote(table)} ALTER COLUMN ${quote(column)} SET DATA TYPE ${type!.type} USING ${expr}`,
+        );
+      }
+      // The view remembers the column types it was made with.
+      await this.run(`CREATE OR REPLACE VIEW ${view} AS ${select}`);
+    } else {
       await this.run(
-        `CREATE OR REPLACE VIEW ${view} AS SELECT * REPLACE (${kept.map((c) => c.part).join(", ")}) FROM read_csv_auto(${literal(file)})`,
+        `CREATE OR REPLACE VIEW ${view} AS SELECT * REPLACE (${kept.map((c) => c.part).join(", ")}) FROM (${select})`,
       );
     }
   }
@@ -591,6 +662,7 @@ class WebEngine {
     for (const statement of [...this.cleanup].reverse()) await this.run(statement);
     this.views = [];
     this.cleanup = [];
+    this.loaded.clear();
     this.databaseSources.clear();
     this.calculated.clear();
     for (const source of report.sources) await this.registerSource(source);

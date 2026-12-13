@@ -1,12 +1,18 @@
-// Service worker for the web version. The build (vite.config.ts) fills in VERSION and PRECACHE.
+// Service worker for the web version. The build (vite.config.ts) fills in VERSION, PRECACHE and
+// THREADS.
 //
 // It stores the whole app, including the DuckDB-Wasm engine and the Rust module, the first time
 // the page loads, and then answers from that store: the page opens and works with no network.
 // A new build installs beside the old one and waits; the page offers a "Reload" button, so an
 // update never swaps files under a report that is open.
+//
+// It also adds the two headers that make a page cross-origin isolated, which the browser requires
+// before it allows threads, so that they work on hosts that cannot send headers (GitHub Pages).
 
 const VERSION = "__VERSION__";
 const PRECACHE = __PRECACHE__;
+// The engine with threads (34 MB): stored after a page has used it, in this order.
+const THREADS = __THREADS__;
 const CACHE = `davilize-${VERSION}`;
 const scope = self.registration.scope;
 
@@ -35,7 +41,34 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
+  if (event.data && event.data.type === "KEEP_THREADS") event.waitUntil(keepThreads());
 });
+
+let keeping;
+function keepThreads() {
+  keeping ??= (async () => {
+    const cache = await caches.open(CACHE);
+    for (const file of THREADS) {
+      const url = new URL(file, scope);
+      if (!(await cache.match(url))) await cache.add(url);
+    }
+  })().catch(() => {
+    // Offline or no room: the next visit tries again.
+    keeping = undefined;
+  });
+  return keeping;
+}
+
+/** The response with the headers that allow threads. */
+function isolated(response) {
+  // A redirect or an opaque response cannot be copied, and needs no headers.
+  if (response.type === "opaqueredirect" || response.type === "opaque" || response.redirected) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+  const empty = [101, 204, 205, 304].includes(response.status);
+  return new Response(empty ? null : response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
@@ -50,14 +83,14 @@ self.addEventListener("fetch", (event) => {
         (await cache.match(request, { ignoreSearch: true })) ||
         // Any page of the app is the app: serve the cached start page.
         (request.mode === "navigate" ? await cache.match(new URL("index.html", scope)) : undefined);
-      if (hit) return hit;
+      if (hit) return isolated(hit);
       const response = await fetch(request);
       // Large DuckDB extensions are not stored on the first visit (see PRECACHE); keep one the
       // first time a report loads it, so it works offline from then on.
       if (response.ok && url.pathname.includes("/duckdb-extensions/")) {
         await cache.put(request, response.clone());
       }
-      return response;
+      return isolated(response);
     })(),
   );
 });

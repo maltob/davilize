@@ -1,9 +1,14 @@
 // DuckDB-Wasm, served with the app (no CDN), so the page works offline once it is cached by the
-// service worker. Only the "base" build is shipped (WebAssembly exceptions, no threads): every
-// current browser supports it, and the threads build needs cross-origin isolation. The library loads on first use, in its own chunk.
+// service worker. There are two builds. "base" has no threads and runs in every current browser.
+// "threads" runs queries on several cores, and needs the page to be cross-origin isolated: served
+// with the COOP and COEP headers, which the service worker adds where the host does not (so from
+// the second visit). The library loads on first use, in its own chunk.
 
 import engine from "@duckdb/duckdb-wasm/dist/duckdb-base.wasm?url";
 import worker from "@duckdb/duckdb-wasm/dist/duckdb-browser-base.worker.js?url";
+import threadsEngine from "@duckdb/duckdb-wasm/dist/duckdb-threads.wasm?url";
+import threadsWorker from "@duckdb/duckdb-wasm/dist/duckdb-browser-threads.worker.js?url";
+import threadsPthread from "@duckdb/duckdb-wasm/dist/duckdb-browser-threads.pthread.worker.js?url";
 
 import { viewerAssets } from "./platform";
 import { setEngineStarting } from "./status";
@@ -23,12 +28,23 @@ export function duck(): Promise<Duck> {
     loading = (async () => {
       const [duckdb, arrow]: any[] = await Promise.all([import("@duckdb/duckdb-wasm"), import("apache-arrow")]);
       const given = viewerAssets();
-      const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), startWorker(given?.files["duckdb-worker.js"] ?? worker));
-      await db.instantiate(given?.files["duckdb.wasm"] ?? engine);
+      const start = async (workerUrl: string, engineUrl: string, pthreadUrl?: string) => {
+        const thread = startWorker(workerUrl);
+        try {
+          const started = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), thread);
+          await started.instantiate(engineUrl, pthreadUrl);
+          return started;
+        } catch (error) {
+          thread.terminate();
+          throw error;
+        }
+      };
+      const base = () => start(given?.files["duckdb-worker.js"] ?? worker, given?.files["duckdb.wasm"] ?? engine);
+      const db = !given && (await threadsAvailable()) ? await startThreads(start).catch(base) : await base();
       const conn = await db.connect();
       // Extensions (json, parquet, excel, icu, fts, spatial) come from this site, not
       // extensions.duckdb.org: the page makes no requests to other sites and works offline. The
-      // build puts them in public/duckdb-extensions/<version>/wasm_eh/ (see
+      // build puts them in public/duckdb-extensions/<version>/, per engine build (see
       // scripts/duckdb-extensions.txt, which also says which ones the first visit stores).
       const repository = given ? given.extensions : new URL("duckdb-extensions", document.baseURI).href;
       if (repository) await conn.query(`SET custom_extension_repository = '${repository.replace(/'/g, "''")}'`);
@@ -43,6 +59,30 @@ export function duck(): Promise<Duck> {
     })().finally(() => setEngineStarting(false));
   }
   return loading;
+}
+
+/**
+ * Whether the engine with threads can run: the browser allows it on this page, and its files can
+ * be had. Offline they cannot until the service worker has stored them, which it does last for
+ * the worker script checked here.
+ */
+async function threadsAvailable(): Promise<boolean> {
+  if (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer === "undefined") return false;
+  if ((navigator.hardwareConcurrency ?? 1) < 2) return false;
+  try {
+    return (await fetch(threadsWorker, { cache: "no-store" })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Starts the engine with threads, and asks the service worker to keep its files for offline use. */
+async function startThreads(start: (worker: string, engine: string, pthread: string) => Promise<any>): Promise<any> {
+  const absolute = (url: string) => new URL(url, document.baseURI).href;
+  // The threads are started from inside the worker, so they need a full address.
+  const db = await start(threadsWorker, absolute(threadsEngine), absolute(threadsPthread));
+  navigator.serviceWorker?.controller?.postMessage({ type: "KEEP_THREADS" });
+  return db;
 }
 
 const extensions = new Map<string, Promise<void>>();

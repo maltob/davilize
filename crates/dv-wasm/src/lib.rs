@@ -346,6 +346,7 @@ pub fn infer_types(samples: &str) -> String {
                     "column": c.column,
                     "target": c.target.name(),
                     "part": c.replace_part(),
+                    "expr": c.expr,
                     "unreadable": c.unreadable,
                 })
             })

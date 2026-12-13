@@ -10,6 +10,9 @@ import { type Plugin, defineConfig } from "vite";
  * Web build only: writes `dist/sw.js` from `sw/sw.template.js`, with the list of every file the
  * build produced and a version made from their contents. The service worker caches that list, so
  * a new build is a new version, and an unchanged build keeps its cache.
+ *
+ * Also writes `dist/_headers`, which Netlify and similar hosts read: the headers that let the page
+ * use threads from the first visit. GitHub Pages ignores it, and the service worker adds them.
  */
 function serviceWorker(): Plugin {
   let outDir = "dist";
@@ -36,17 +39,36 @@ function serviceWorker(): Plugin {
         .map((line) => line.trim().split(/\s+/))
         .filter(([name, mode]) => name && !name.startsWith("#") && mode === "on-demand")
         .map(([name]) => `${name}.duckdb_extension.wasm`);
-      const precache = files.filter((f) => f !== "sw.js" && !onDemand.some((name) => f.endsWith(`/${name}`)));
+      const wanted = files.filter((f) => f !== "sw.js" && !onDemand.some((name) => f.endsWith(`/${name}`)));
+      // The engine with threads is stored only once a page has used it. Its worker script goes
+      // last: the page takes that one being stored to mean that they all are.
+      const isThreads = (f: string) => /wasm_threads\/|duckdb-(browser-)?threads/.test(f);
+      const isWorker = (f: string) => /browser-threads\.worker/.test(f);
+      const precache = wanted.filter((f) => !isThreads(f));
+      const threads = wanted.filter(isThreads).sort((a, b) => Number(isWorker(a)) - Number(isWorker(b)));
       const hash = createHash("sha256");
-      for (const file of precache) {
+      for (const file of [...precache, ...threads]) {
         hash.update(file);
         hash.update(readFileSync(join(outDir, file)));
       }
       const template = readFileSync(resolve("sw/sw.template.js"), "utf8");
       const worker = template
         .replace("__VERSION__", hash.digest("hex").slice(0, 12))
-        .replace("__PRECACHE__", JSON.stringify(precache));
+        .replace("__PRECACHE__", JSON.stringify(precache))
+        .replace("__THREADS__", JSON.stringify(threads));
       writeFileSync(join(outDir, "sw.js"), worker);
+      writeFileSync(
+        join(outDir, "_headers"),
+        [
+          "/*",
+          "  Cross-Origin-Opener-Policy: same-origin",
+          "  Cross-Origin-Embedder-Policy: require-corp",
+          // Interactive reports on other sites load the engine from here.
+          "  Cross-Origin-Resource-Policy: cross-origin",
+          "  Access-Control-Allow-Origin: *",
+          "",
+        ].join("\n"),
+      );
     },
   };
 }

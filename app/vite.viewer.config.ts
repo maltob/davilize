@@ -22,7 +22,7 @@ function engineFiles(): Plugin {
     name: "davilize-viewer-engine",
     enforce: "pre",
     resolveId(id) {
-      return /duckdb-(base\.wasm|browser-base\.worker\.js)\?url$/.test(id) ? stub : null;
+      return /duckdb-((base|threads)\.wasm|browser-(base|threads)(\.pthread)?\.worker\.js)\?url$/.test(id) ? stub : null;
     },
     load(id) {
       return id === stub ? 'export default "";' : null;

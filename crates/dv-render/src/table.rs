@@ -110,8 +110,7 @@ impl Table {
         } else {
             match sampling {
                 Sampling::Head => (0..cap).collect(),
-                // Index i*total/cap is strictly increasing because total > cap.
-                Sampling::Stride => (0..cap).map(|i| i * total_rows / cap).collect(),
+                Sampling::Stride => (0..cap).map(|i| stride_index(i, total_rows, cap)).collect(),
             }
         };
 
@@ -145,6 +144,13 @@ impl Table {
             total_rows,
         })
     }
+}
+
+/// The row to keep as number `i` of `cap`, evenly spaced over `total` rows. Strictly increasing
+/// because `total > cap`. Computed in 64 bits: `usize` has 32 in WebAssembly, where
+/// `i * total` is too large from about 86,000 rows.
+fn stride_index(i: usize, total: usize, cap: usize) -> usize {
+    (i as u64 * total as u64 / cap as u64) as usize
 }
 
 /// A column of one batch, pre-converted so per-row access is cheap.

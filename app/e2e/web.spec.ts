@@ -930,3 +930,86 @@ test("a data file on the web is read from its URL", async ({ page }) => {
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Added remote_sales")).toBeVisible();
 });
+
+test("a scatter chart over more rows than it can show draws an even sample", async ({ page }, info) => {
+  // Enough rows for the sample's row numbers to pass 32 bits (usize in WebAssembly) and for the
+  // result to come in several batches. The price column is text that is read as a number.
+  const rows = 200_000;
+  const lines = ["n,price"];
+  for (let i = 0; i < rows; i++) lines.push(`${i},$${(i % 900) + 100}.50`);
+  const csv = info.outputPath("many.csv");
+  writeFileSync(csv, lines.join("\n"));
+  const report = info.outputPath("many.dvz");
+  writeFileSync(
+    report,
+    JSON.stringify({
+      version: 1,
+      name: "Many rows",
+      sources: [{ name: "many_source", type: "file", path: "many.csv", format: "csv" }],
+      datasets: [{ name: "many", source: "many_source" }],
+      visuals: [
+        {
+          id: "points",
+          title: "Points",
+          dataset: "many",
+          chart: "scatter",
+          encodings: { x: "n", y: "price" },
+          dimensions: [],
+          measures: [],
+        },
+      ],
+    }),
+  );
+  await choose(page, "Open report", [report, csv]);
+  // Drawn on a canvas, not as 50,000 SVG elements.
+  await expect(page.locator(".vega-embed canvas").first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/Showing 50000 of 200000 points/).first()).toBeAttached();
+  // Every fourth row, so the sample covers the whole file.
+  await page.getByRole("button", { name: "Show as table" }).first().click();
+  const table = page.locator("table").first();
+  await expect(table.getByRole("row").nth(1)).toContainText("100.5");
+  await expect(table.getByRole("row").nth(2)).toContainText("104.5");
+});
+
+test("queries use threads once the page may, also offline", async ({ page, context }) => {
+  const engines: string[] = [];
+  context.on("request", (request) => {
+    const engine = /duckdb-(base|threads)[^/]*\.wasm$/.exec(request.url())?.[1];
+    if (engine) engines.push(engine);
+  });
+  const openSample = async () => {
+    await page.getByRole("button", { name: "Try the sample report" }).click();
+    await expect(page).toHaveTitle(/Sample sales - Davilize/);
+    await expect(firstChart(page)).toContainText("West");
+  };
+  // The service worker adds the headers that allow threads, so they start with the second visit.
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 60_000 });
+  await page.reload();
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
+  engines.length = 0;
+  await openSample();
+  expect(engines).toContain("threads");
+  expect(engines).not.toContain("base");
+
+  // Its files are stored after that, the worker script last.
+  await page.waitForFunction(
+    async () => {
+      for (const key of await caches.keys()) {
+        const stored = await (await caches.open(key)).keys();
+        if (stored.some((r) => /browser-threads\.worker/.test(r.url))) return true;
+      }
+      return false;
+    },
+    null,
+    { timeout: 60_000, polling: 500 },
+  );
+  await context.setOffline(true);
+  await page.goto("/index.html");
+  engines.length = 0;
+  await openSample();
+  expect(engines).toContain("threads");
+  // Parquet comes from an extension, which has a version of its own for threads.
+  await page.goto("/index.html");
+  await choose(page, "Open data files", [example("sample.parquet")]);
+  await expect(page.getByLabel("Add revenue to a shelf")).toBeVisible();
+});

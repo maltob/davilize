@@ -2,6 +2,16 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
+## Unreleased
+
+### Changed
+- In the browser, CSV, JSON, Excel and geographic files are read into memory once instead of again for every chart, so charts over large files appear several times faster. Very large files (about 1 GB in all) are still read from disk by each query.
+- In the browser, queries run on several cores where the browser allows it: from the second visit, or from the first on a host that sends the headers in the site's `_headers` file. Elsewhere the engine without threads is used, as before.
+- Charts with more than 5,000 rows are drawn on a canvas, which is faster.
+
+### Fixed
+- In the browser, a scatter chart or box plot over more than about 86,000 rows could fail with "unreachable" or show an uneven sample.
+
 ## 0.6.1 (2026-12-12)
 
 ### Fixed
