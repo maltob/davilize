@@ -11,6 +11,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # DuckDB with debug info takes about 6 GB a copy, and the cache limit is 10 GB for the whole
+  # repository. Debug info also makes cargo build DuckDB once for clippy and again
+  # for the tests; without it they share one build.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   rust:
@@ -34,8 +38,6 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - uses: Swatinem/rust-cache@v2
-
       # The Tauri build script embeds app/dist, so the frontend must exist first.
       - uses: actions/setup-node@v4
         with:
@@ -52,6 +54,12 @@ jobs:
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
+
+      # After the quick steps, so that a failure in one of them can't save an empty cache.
+      # Saved even when the tests fail: otherwise every run until they pass rebuilds DuckDB.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -94,11 +102,13 @@ jobs:
           done
           exit 0
 
+      # Uses the program the tests built. `cargo run -p dv-cli` would build DuckDB again, because
+      # one package alone needs fewer features than the whole workspace.
       - name: CLI smoke test
         shell: bash
         run: |
-          cargo run -q -p dv-cli -- run-sql examples/sample.dvz "select count(*) from sales"
-          cargo run -q -p dv-cli -- refresh examples/sample.dvz --out "$RUNNER_TEMP/out" --format csv,parquet,html,xlsx
+          target/debug/davilize run-sql examples/sample.dvz "select count(*) from sales"
+          target/debug/davilize refresh examples/sample.dvz --out "$RUNNER_TEMP/out" --format csv,parquet,html,xlsx
 
   wasm:
     name: WebAssembly
