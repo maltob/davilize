@@ -248,6 +248,8 @@ test("values are written in their field's format", () => {
   assert.equal(formatValue({ style: "number" }, 1234.5), "1,234.5");
   assert.equal(formatValue({ style: "number" }, 0), "0");
   assert.equal(formatValue({ style: "percent" }, 0.1234), "12.3%");
+  assert.equal(formatValue({ style: "percent_value" }, 12.34), "12.3%");
+  assert.equal(formatValue({ style: "percent_value" }, -1250), "-1,250%");
   assert.equal(formatValue({ ...money, currency: "EUR" }, 12.5), "€12.50");
   assert.equal(formatValue({ ...money, currency: "JPY" }, 1250), "¥1,250");
   assert.equal(formatValue({ ...money, currency: "CHF" }, 12.5), "CHF 12.50");

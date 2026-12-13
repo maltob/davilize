@@ -5,7 +5,7 @@ Notable changes to Davilize, newest first. Versions follow [Semantic Versioning]
 ## Unreleased
 
 ### Added
-- Number formats: **Number format** in the chart panel writes a field as money (17 currencies), a percentage or a grouped number, with a choice of decimals and shortening ("$108.9B"). It applies to axes, labels, tooltips, tables, KPI cards, images, HTML and PDF, and as a cell format in Excel. A field added to a new chart starts with the format another chart of the same dataset gives it. Power BI and Tableau exports do not carry formats yet.
+- Number formats: **Number format** in the chart panel writes a field as money (17 currencies), a percentage (of fractions such as 0.25, or of numbers such as 25) or a grouped number, with a choice of decimals and shortening ("$108.9B"). It applies to axes, labels, tooltips, tables, KPI cards, images, HTML and PDF, and as a cell format in Excel. A field added to a new chart starts with the format another chart of the same dataset gives it. Power BI and Tableau exports do not carry formats yet.
 - A filter that compares whole values (is, is not, is any of) lists the column's own values as you type, the most common first.
 
 ### Changed

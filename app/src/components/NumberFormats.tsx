@@ -1,5 +1,5 @@
 import type { NumberFormat, Visual } from "../types";
-import { formatValue } from "../chartText";
+import { formatValue, isPercent } from "../chartText";
 import { formattableFields, withFormat } from "../model";
 
 const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CNY", "INR", "KRW", "AUD", "CAD", "CHF", "BRL", "MXN", "SEK", "NOK", "DKK", "PLN", "ZAR"];
@@ -38,13 +38,14 @@ export function NumberFormats({
                   const style = e.target.value as NumberFormat["style"] | "";
                   if (!style) return set(undefined);
                   const { decimals, compact } = format ?? {};
-                  set({ style, decimals, compact: style === "percent" ? undefined : compact });
+                  set({ style, decimals, compact: isPercent(style) ? undefined : compact });
                 }}
               >
                 <option value="">Automatic</option>
                 <option value="number">Number (1,234.5)</option>
                 <option value="currency">Money ($1,234.50)</option>
-                <option value="percent">Percent (25%)</option>
+                <option value="percent">Percent (0.25 is 25%)</option>
+                <option value="percent_value">Percent (25 is 25%)</option>
               </select>
               {format?.style === "currency" && (
                 <select
@@ -76,7 +77,7 @@ export function NumberFormats({
                 </select>
               )}
             </div>
-            {format && format.style !== "percent" && (
+            {format && !isPercent(format.style) && (
               <label className="flex min-h-6 items-center gap-2 text-sm text-text">
                 <input
                   type="checkbox"

@@ -45,13 +45,13 @@ fn decimals(format: &NumberFormat, shortened: bool, axis: bool) -> (usize, bool)
         NumberStyle::Currency if matches!(format.currency(), "JPY" | "KRW") => (0, false),
         NumberStyle::Currency => (2, false),
         NumberStyle::Number => (2, true),
-        NumberStyle::Percent => (1, true),
+        NumberStyle::Percent | NumberStyle::PercentValue => (1, true),
     }
 }
 
 /// The units this format shortens to.
 fn units(format: &NumberFormat, axis: bool) -> &'static [(f64, &'static str)] {
-    if format.style == NumberStyle::Percent {
+    if format.style.is_percent() {
         &[]
     } else if format.compact {
         &UNITS
@@ -80,6 +80,8 @@ fn write(format: &NumberFormat, value: f64, axis: bool) -> String {
     let mut suffix = "";
     if format.style == NumberStyle::Percent {
         size *= 100.0;
+    }
+    if format.style.is_percent() {
         suffix = "%";
     }
     let unit = units(format, axis).iter().find(|(from, _)| size >= *from);
@@ -125,10 +127,10 @@ pub fn expr(format: &NumberFormat, value: &str, axis: bool) -> String {
         format!("',.{places}{}f'", if trim { "~" } else { "" })
     };
     let size = format!("abs({value})");
-    let mut amount = if format.style == NumberStyle::Percent {
-        format!("format({size} * 100, {}) + '%'", spec(false))
-    } else {
-        format!("format({size}, {})", spec(false))
+    let mut amount = match format.style {
+        NumberStyle::Percent => format!("format({size} * 100, {}) + '%'", spec(false)),
+        NumberStyle::PercentValue => format!("format({size}, {}) + '%'", spec(false)),
+        _ => format!("format({size}, {})", spec(false)),
     };
     for (from, name) in units(format, axis).iter().rev() {
         amount = format!(
@@ -150,6 +152,8 @@ pub fn excel(format: &NumberFormat) -> String {
     };
     match format.style {
         NumberStyle::Percent => format!("0{fraction}%"),
+        // Quoted, the sign is only text: Excel would otherwise multiply by 100.
+        NumberStyle::PercentValue => format!("#,##0{fraction}\"%\""),
         _ => {
             let symbol = symbol(format);
             let symbol = if symbol.is_empty() {
@@ -184,6 +188,10 @@ mod tests {
         assert_eq!(text(&plain, 1234.5), "1,234.5");
         assert_eq!(text(&plain, 0.0), "0");
         assert_eq!(text(&format(NumberStyle::Percent), 0.1234), "12.3%");
+        let whole = format(NumberStyle::PercentValue);
+        assert_eq!(text(&whole, 12.34), "12.3%");
+        assert_eq!(text(&whole, -1250.0), "-1,250%");
+        assert_eq!(axis_text(&whole, 2_000_000.0), "2,000,000%");
         let code = |c: &str| NumberFormat {
             currency: Some(c.into()),
             ..format(NumberStyle::Currency)
@@ -219,5 +227,6 @@ mod tests {
         assert_eq!(excel(&format(NumberStyle::Currency)), "\"$\"#,##0.00");
         assert_eq!(excel(&format(NumberStyle::Number)), "#,##0.00");
         assert_eq!(excel(&format(NumberStyle::Percent)), "0.0%");
+        assert_eq!(excel(&format(NumberStyle::PercentValue)), "#,##0.0\"%\"");
     }
 }

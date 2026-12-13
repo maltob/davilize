@@ -132,13 +132,18 @@ const UNITS: [number, string][] = [
   [1e3, "K"],
 ];
 
+/** Whether a style writes a percent sign, whichever way the number is stored. */
+export function isPercent(style: NumberFormat["style"]): boolean {
+  return style === "percent" || style === "percent_value";
+}
+
 /** A value in its field's format. The same rules as dv-render's numfmt::text. */
 export function formatValue(format: NumberFormat, value: number): string {
   if (!Number.isFinite(value)) return "";
   const code = format.currency ?? "USD";
   const money = format.style === "currency";
-  const percent = format.style === "percent";
-  let size = Math.abs(value) * (percent ? 100 : 1);
+  const percent = isPercent(format.style);
+  let size = Math.abs(value) * (format.style === "percent" ? 100 : 1);
   const unit = format.compact && !percent ? UNITS.find(([from]) => size >= from) : undefined;
   if (unit) size /= unit[0];
   let places = format.decimals;

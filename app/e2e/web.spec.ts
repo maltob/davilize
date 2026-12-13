@@ -200,9 +200,15 @@ test.describe("building a chart by dragging fields", () => {
     await expect(firstChart(page)).toContainText("$");
     await page.getByLabel("Currency of revenue").selectOption("EUR");
     await expect(firstChart(page)).toContainText("€");
+    await page.getByLabel("Format of revenue").selectOption("percent_value");
+    await expect(firstChart(page)).toContainText(/[1-9][\d,]*%/);
+    await page.getByLabel("Format of revenue").selectOption("currency");
+    await page.getByLabel("Currency of revenue").selectOption("EUR");
     await chartType(page, "table").click();
     const table = page.getByRole("region", { name: "Chart" }).getByRole("table");
     await expect(table.getByRole("cell", { name: /^€[\d,]+\.\d\d$/ })).toHaveCount(4);
+    await page.getByLabel("Format of revenue").selectOption("percent_value");
+    await expect(table.getByRole("cell", { name: /^[\d,.]+%$/ })).toHaveCount(4);
   });
 
   test("a parameter made from a filter value shows its control above the chart", async ({ page }) => {

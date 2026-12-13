@@ -702,6 +702,15 @@ pub enum NumberStyle {
     Currency,
     /// A share, where 0.25 is 25%.
     Percent,
+    /// A number that is already a percentage, where 25 is 25%.
+    PercentValue,
+}
+
+impl NumberStyle {
+    /// Written with a percent sign, whichever way the number is stored.
+    pub fn is_percent(self) -> bool {
+        matches!(self, NumberStyle::Percent | NumberStyle::PercentValue)
+    }
 }
 
 impl NumberFormat {

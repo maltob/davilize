@@ -17,10 +17,9 @@ export type ChartType =
   | "kpi"
   | "table";
 
-/** How a chart looks. Each option applies to some chart types; the rest ignore it. */
 /** How a field's numbers are written. */
 export interface NumberFormat {
-  style: "number" | "currency" | "percent";
+  style: "number" | "currency" | "percent" | "percent_value";
   /** ISO 4217 code; US dollars when left out. */
   currency?: string;
   decimals?: number;
@@ -28,6 +27,7 @@ export interface NumberFormat {
   compact?: boolean;
 }
 
+/** How a chart looks. Each option applies to some chart types; the rest ignore it. */
 export interface ChartOptions {
   /** Bar: up from the x axis (default) or across. */
   orientation?: "vertical" | "horizontal";
