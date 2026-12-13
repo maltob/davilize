@@ -2,7 +2,7 @@
 
 A local-first business intelligence tool in the spirit of Tableau and Power BI. A Rust engine does the work, a desktop app (Tauri + React) is the designer, and a command-line tool refreshes the same reports headlessly, so a report built in the app can run on a schedule with no GUI.
 
-Status: early (version 0.3). It works end to end on the paths listed below, but several parts have not been verified against real services. See [Status](#status).
+Status: early (version 0.6). It works end to end on the paths listed below, but several parts have not been verified against real services. See [Status](#status).
 
 **Try it in your browser:** <https://maltob.github.io/davilize/>, with no install. Your data stays on your machine; see [Web version](#web-version).
 
@@ -108,7 +108,7 @@ Not built yet: multi-user features, a Python bridge, and more connectors (Snowfl
 
 The same app runs in a browser at <https://maltob.github.io/davilize/>, with no install and no upload: queries run in [DuckDB-Wasm](https://github.com/duckdb/duckdb-wasm), and the rest of the engine is the Rust `dv-wasm` crate compiled to WebAssembly. It shares the SQL compiler, joins, calculated-field checks, chart specs, PNG and PDF renderer and HTML/XLSX writers with the CLI and the desktop app, so a report gives the same result everywhere.
 
-Everything works in the browser except PostgreSQL sources, publishing and scheduling; those need the desktop app or the CLI. Other differences:
+Everything works in the browser except PostgreSQL, MySQL and MariaDB sources, publishing and scheduling; those need the desktop app or the CLI. Other differences:
 
 - **Offline after the first visit**, which downloads about 13 MB. Nothing is requested from other sites. The text-search (1 MB) and spatial (7 MB) extensions are fetched the first time a report needs them, then kept.
 - **Several cores:** queries use threads when the page is cross-origin isolated. The service worker arranges that from the second visit, which downloads a second engine (9 MB). A host that reads the site's `_headers` file, such as Netlify, allows it from the first visit. Without it, queries run on one core.

@@ -2,7 +2,7 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
-## Unreleased
+## 0.6.2 (2026-12-13)
 
 ### Changed
 - In the browser, CSV, JSON, Excel and geographic files are read into memory once instead of again for every chart, so charts over large files appear several times faster. Very large files (about 1 GB in all) are still read from disk by each query.
