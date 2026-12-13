@@ -2,7 +2,7 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
-## Unreleased
+## 0.6.1 (2026-12-12)
 
 ### Fixed
 - Opening a SQLite source could crash the desktop app on Linux, because DuckDB's SQLite extension called a different copy of SQLite in the same process.
