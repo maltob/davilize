@@ -1,10 +1,29 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
+
+/**
+ * Web build only: stores the DuckDB engines as `.gz` files, which src/web/packed.ts unpacks. The
+ * spatial extension is packed by scripts/fetch-duckdb-extensions.sh.
+ */
+function packedEngines(): Plugin {
+  return {
+    name: "davilize-packed-engines",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      for (const [fileName, file] of Object.entries(bundle)) {
+        if (file.type !== "asset" || !/duckdb-(base|threads)[^/]*\.wasm$/.test(fileName)) continue;
+        this.emitFile({ type: "asset", fileName: `${fileName}.gz`, source: gzipSync(file.source, { level: 9 }) });
+        delete bundle[fileName];
+      }
+    },
+  };
+}
 
 /**
  * Web build only: writes `dist/sw.js` from `sw/sw.template.js`, with the list of every file the
@@ -39,7 +58,7 @@ function serviceWorker(): Plugin {
         .map((line) => line.trim().split(/\s+/))
         .filter(([name, mode]) => name && !name.startsWith("#") && mode === "on-demand")
         .map(([name]) => `${name}.duckdb_extension.wasm`);
-      const wanted = files.filter((f) => f !== "sw.js" && !onDemand.some((name) => f.endsWith(`/${name}`)));
+      const wanted = files.filter((f) => f !== "sw.js" && !onDemand.some((name) => f.includes(`/${name}`)));
       // The engine with threads is stored only once a page has used it. Its worker script goes
       // last: the page takes that one being stored to mean that they all are.
       const isThreads = (f: string) => /wasm_threads\/|duckdb-(browser-)?threads/.test(f);
@@ -77,7 +96,7 @@ function serviceWorker(): Plugin {
 export default defineConfig(({ mode }) => ({
   // The web build is served from a sub-path (GitHub Pages), so asset URLs are relative.
   base: mode === "web" ? "./" : "/",
-  plugins: [react(), tailwindcss(), ...(mode === "web" ? [serviceWorker()] : [])],
+  plugins: [react(), tailwindcss(), ...(mode === "web" ? [packedEngines(), serviceWorker()] : [])],
   clearScreen: false,
   server: {
     port: 1420,

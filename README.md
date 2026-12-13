@@ -110,9 +110,10 @@ The same app runs in a browser at <https://maltob.github.io/davilize/>, with no 
 
 Everything works in the browser except PostgreSQL sources, publishing and scheduling; those need the desktop app or the CLI. Other differences:
 
-- **Offline after the first visit**, which downloads about 13 MB. Nothing is requested from other sites. The text-search (1 MB) and spatial (28 MB) extensions are fetched the first time a report needs them, then kept.
-- **Several cores:** queries use threads when the page is cross-origin isolated. The service worker arranges that from the second visit, which downloads a second engine (34 MB before compression). A host that reads the site's `_headers` file, such as Netlify, allows it from the first visit. Without it, queries run on one core.
+- **Offline after the first visit**, which downloads about 13 MB. Nothing is requested from other sites. The text-search (1 MB) and spatial (7 MB) extensions are fetched the first time a report needs them, then kept.
+- **Several cores:** queries use threads when the page is cross-origin isolated. The service worker arranges that from the second visit, which downloads a second engine (9 MB). A host that reads the site's `_headers` file, such as Netlify, allows it from the first visit. Without it, queries run on one core.
 - **Large files:** CSV, JSON, Excel and geographic files are read into memory once, up to about 1 GB in all; Parquet is read as needed and suits large data best.
+- **Hosting:** the built `site` folder is static files, none over 25 MiB, so GitHub Pages, Netlify and Cloudflare Pages can all take it. The largest are stored as `.gz` files that the page unpacks itself.
 - **Files stay in this browser** (private storage), so pick a report's data files together with the `.dvz` the first time.
 - **SQLite:** pick a file named after the report's connection (`sample_db.sqlite`). It is read into memory.
 - **Saving and exports are downloads**, several files as one zip.

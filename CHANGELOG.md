@@ -7,6 +7,7 @@ Notable changes to Davilize, newest first. Versions follow [Semantic Versioning]
 ### Changed
 - In the browser, CSV, JSON, Excel and geographic files are read into memory once instead of again for every chart, so charts over large files appear several times faster. Very large files (about 1 GB in all) are still read from disk by each query.
 - In the browser, queries run on several cores where the browser allows it: from the second visit, or from the first on a host that sends the headers in the site's `_headers` file. Elsewhere the engine without threads is used, as before.
+- The web version's largest files (the DuckDB engines and the spatial extension) are stored compressed and unpacked in the browser, so no file is over 25 MiB and hosts such as Cloudflare Pages can take the site.
 - Charts with more than 5,000 rows are drawn on a canvas, which is faster.
 
 ### Fixed

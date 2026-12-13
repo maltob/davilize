@@ -974,7 +974,7 @@ test("a scatter chart over more rows than it can show draws an even sample", asy
 test("queries use threads once the page may, also offline", async ({ page, context }) => {
   const engines: string[] = [];
   context.on("request", (request) => {
-    const engine = /duckdb-(base|threads)[^/]*\.wasm$/.exec(request.url())?.[1];
+    const engine = /duckdb-(base|threads)[^/]*\.wasm\.gz$/.exec(request.url())?.[1];
     if (engine) engines.push(engine);
   });
   const openSample = async () => {

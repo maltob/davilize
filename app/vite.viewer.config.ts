@@ -5,6 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { gzipSync } from "node:zlib";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -15,6 +16,7 @@ const require = createRequire(import.meta.url);
 /**
  * The engine files under fixed names. The app imports them with `?url`; the viewer is told where
  * they are by its page instead, so those imports become empty strings rather than second copies.
+ * The engine is stored packed (src/web/packed.ts); pages still name it "duckdb.wasm".
  */
 function engineFiles(): Plugin {
   const stub = "\0davilize-engine-stub";
@@ -29,11 +31,12 @@ function engineFiles(): Plugin {
     },
     generateBundle() {
       const files: [string, string][] = [
-        ["duckdb.wasm", "@duckdb/duckdb-wasm/dist/duckdb-base.wasm"],
+        ["duckdb.wasm.gz", "@duckdb/duckdb-wasm/dist/duckdb-base.wasm"],
         ["duckdb-worker.js", "@duckdb/duckdb-wasm/dist/duckdb-browser-base.worker.js"],
       ];
       for (const [fileName, module] of files) {
-        this.emitFile({ type: "asset", fileName, source: readFileSync(require.resolve(module)) });
+        const source = readFileSync(require.resolve(module));
+        this.emitFile({ type: "asset", fileName, source: fileName.endsWith(".gz") ? gzipSync(source, { level: 9 }) : source });
       }
     },
   };

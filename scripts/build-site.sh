@@ -74,4 +74,11 @@ else
   echo "skipping the rendered samples (no davilize binary; set DAVILIZE to include them)"
 fi
 
+# Cloudflare Pages refuses files over 25 MiB; large ones are stored packed (app/src/web/packed.ts).
+large="$(find "$SITE" -type f -size +26214400c)"
+if [ -n "$large" ]; then
+  echo "error: over 25 MiB, so some hosts refuse it: $large" >&2
+  exit 1
+fi
+
 echo "site built in $SITE"

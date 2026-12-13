@@ -21,6 +21,7 @@ import type {
 } from "../types";
 import { duck, loadExtension, preloadExtension } from "./duck";
 import { family, isIdentifier, outputStem, relationBase, uniqueRelation } from "./names";
+import { fetchPacked } from "./packed";
 import { DESKTOP_URL, assetUrl } from "./platform";
 import {
   baseName,
@@ -820,6 +821,10 @@ class WebEngine {
     if (offline) {
       const parts: Uint8Array[] = [];
       for (const path of INTERACTIVE_ASSETS) {
+        if (path.endsWith("/duckdb.wasm")) {
+          parts.push(await fetchPacked(assetUrl(path)));
+          continue;
+        }
         const response = await fetch(assetUrl(path));
         if (!response.ok) throw apiError("output", `cannot read ${path} for the offline report (HTTP ${response.status})`);
         parts.push(new Uint8Array(await response.arrayBuffer()));

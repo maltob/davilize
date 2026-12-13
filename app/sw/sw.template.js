@@ -11,7 +11,7 @@
 
 const VERSION = "__VERSION__";
 const PRECACHE = __PRECACHE__;
-// The engine with threads (34 MB): stored after a page has used it, in this order.
+// The engine with threads (9 MB, packed): stored after a page has used it, in this order.
 const THREADS = __THREADS__;
 const CACHE = `davilize-${VERSION}`;
 const scope = self.registration.scope;
@@ -20,7 +20,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE);
-      // One at a time: the DuckDB engine alone is 34 MB.
+      // One at a time: the DuckDB engine alone is 9 MB, packed.
       for (const file of PRECACHE) {
         await cache.add(new Request(new URL(file, scope), { cache: "reload" }));
       }

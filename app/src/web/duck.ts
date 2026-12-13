@@ -10,6 +10,7 @@ import threadsEngine from "@duckdb/duckdb-wasm/dist/duckdb-threads.wasm?url";
 import threadsWorker from "@duckdb/duckdb-wasm/dist/duckdb-browser-threads.worker.js?url";
 import threadsPthread from "@duckdb/duckdb-wasm/dist/duckdb-browser-threads.pthread.worker.js?url";
 
+import { unpackedUrl } from "./packed";
 import { viewerAssets } from "./platform";
 import { setEngineStarting } from "./status";
 
@@ -29,14 +30,17 @@ export function duck(): Promise<Duck> {
       const [duckdb, arrow]: any[] = await Promise.all([import("@duckdb/duckdb-wasm"), import("apache-arrow")]);
       const given = viewerAssets();
       const start = async (workerUrl: string, engineUrl: string, pthreadUrl?: string) => {
+        const unpacked = await unpackedUrl(engineUrl);
         const thread = startWorker(workerUrl);
         try {
           const started = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING), thread);
-          await started.instantiate(engineUrl, pthreadUrl);
+          await started.instantiate(unpacked, pthreadUrl);
           return started;
         } catch (error) {
           thread.terminate();
           throw error;
+        } finally {
+          URL.revokeObjectURL(unpacked);
         }
       };
       const base = () => start(given?.files["duckdb-worker.js"] ?? worker, given?.files["duckdb.wasm"] ?? engine);
@@ -47,6 +51,7 @@ export function duck(): Promise<Duck> {
       // build puts them in public/duckdb-extensions/<version>/, per engine build (see
       // scripts/duckdb-extensions.txt, which also says which ones the first visit stores).
       const repository = given ? given.extensions : new URL("duckdb-extensions", document.baseURI).href;
+      extensionRepository = repository;
       if (repository) await conn.query(`SET custom_extension_repository = '${repository.replace(/'/g, "''")}'`);
       // Time zones, in UTC as on the desktop, so a report gives the same result everywhere.
       try {
@@ -79,10 +84,34 @@ async function threadsAvailable(): Promise<boolean> {
 /** Starts the engine with threads, and asks the service worker to keep its files for offline use. */
 async function startThreads(start: (worker: string, engine: string, pthread: string) => Promise<any>): Promise<any> {
   const absolute = (url: string) => new URL(url, document.baseURI).href;
-  // The threads are started from inside the worker, so they need a full address.
-  const db = await start(threadsWorker, absolute(threadsEngine), absolute(threadsPthread));
+  // The threads are started from inside the worker, so their script needs a full address.
+  const db = await start(threadsWorker, threadsEngine, absolute(threadsPthread));
   navigator.serviceWorker?.controller?.postMessage({ type: "KEEP_THREADS" });
   return db;
+}
+
+/** Where the extensions are, or null when the page carries none. */
+let extensionRepository: string | null = null;
+
+/** The folder DuckDB looks in below the extension repository: its version and platform. */
+async function extensionPath(conn: any): Promise<string> {
+  const [row] = (await conn.query("SELECT v.library_version AS v, p.platform AS p FROM pragma_version() v, pragma_platform() p")).toArray();
+  return `${row.v}/${row.p}`;
+}
+
+/**
+ * Loads an extension the site stores packed. DuckDB fetches an extension by address and names it
+ * after the last part, so the unpacked copy's address gets the file name as its fragment.
+ */
+async function loadPacked(conn: any, name: string): Promise<void> {
+  if (!extensionRepository) throw new Error(`this page does not carry the ${name} extension`);
+  const file = `${name}.duckdb_extension.wasm`;
+  const unpacked = await unpackedUrl(`${extensionRepository}/${await extensionPath(conn)}/${file}`);
+  try {
+    await conn.query(`LOAD '${unpacked}#/${file}'`);
+  } finally {
+    URL.revokeObjectURL(unpacked);
+  }
 }
 
 const extensions = new Map<string, Promise<void>>();
@@ -96,6 +125,7 @@ export function loadExtension(name: "excel" | "fts" | "inet" | "spatial"): Promi
   if (!loaded) {
     loaded = (async () => {
       const { conn } = await duck();
+      if (name === "spatial") return loadPacked(conn, name);
       try {
         await conn.query(`LOAD ${name}`);
       } catch {

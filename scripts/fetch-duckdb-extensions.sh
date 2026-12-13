@@ -3,7 +3,8 @@
 # app/public/duckdb-extensions/<version>/<platform>/, where the web version loads them from. The
 # platforms are wasm_eh and, for the engine with threads, wasm_threads.
 # Downloads are cached in target/duckdb-extensions/ and checked against their SHA-256, so a
-# rebuild needs no network and a changed file is refused.
+# rebuild needs no network and a changed file is refused. The spatial extension (27 MB) is stored
+# as a .gz file, which the page unpacks (app/src/web/packed.ts).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,7 +33,8 @@ fetch() {
     rm -f "$CACHE/$file"
     exit 1
   fi
-  cp "$CACHE/$file" "$OUT/$file"
+  if [ "$name" = spatial ]; then gzip -9 -n -c "$CACHE/$file" > "$OUT/$file.gz"
+  else cp "$CACHE/$file" "$OUT/$file"; fi
 }
 
 rm -rf app/public/duckdb-extensions
