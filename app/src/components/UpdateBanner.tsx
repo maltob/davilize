@@ -16,7 +16,8 @@ function firstOfflineNotice(): boolean {
 }
 
 const banner =
-  "fixed bottom-3 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2 text-sm text-text shadow-lg";
+  // Above the tabs along the bottom, which stay usable.
+  "fixed bottom-14 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-md border border-border bg-surface px-4 py-2 text-sm text-text shadow-lg";
 const button =
   "rounded-md bg-accent px-3 py-1 text-sm font-semibold text-accent-text hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 

@@ -57,7 +57,7 @@ fn map(rendered: &Rendered) -> String {
     let what = if enc.y.is_some() { "point" } else { "shape" };
     let mut out = format!("Map: {n} {what}{}.", if n == 1 { "" } else { "s" });
     if let Some(color) = &enc.color {
-        out.push_str(&format!(" Coloured by {color}."));
+        out.push_str(&format!(" Coloured by {}.", table.label(color)));
     }
     out
 }
@@ -67,7 +67,11 @@ fn combo(rendered: &Rendered) -> String {
     let enc = &rendered.encodings;
     let mut out = categorical(rendered, "Combo chart", "category", "categories");
     if let Some(line) = &enc.size {
-        out = out.replacen(" by ", &format!(" (bars) and {line} (line) by "), 1);
+        out = out.replacen(
+            " by ",
+            &format!(" (bars) and {} (line) by ", rendered.table.label(line)),
+            1,
+        );
     }
     out
 }
@@ -89,7 +93,7 @@ fn waterfall(rendered: &Rendered) -> String {
 /// How many groups a box plot has and the range of the medians.
 fn boxplot(rendered: &Rendered) -> String {
     let enc = &rendered.encodings;
-    let y_name = name_or(&enc.y, "value");
+    let y_name = name_or(&rendered.table, &enc.y, "value");
     let Some(y) = &enc.y else {
         return format!("Box plot of {y_name}.");
     };
@@ -103,7 +107,8 @@ fn boxplot(rendered: &Rendered) -> String {
     let stats = crate::layout::box_stats(&values);
     let mut out = match &enc.x {
         Some(x) => format!(
-            "Box plot: {y_name} by {x}. {}.",
+            "Box plot: {y_name} by {}. {}.",
+            rendered.table.label(x),
             count(stats.len(), "group", "groups")
         ),
         None => format!("Box plot of {y_name}."),
@@ -139,8 +144,8 @@ fn categorical(rendered: &Rendered, kind: &str, one: &str, many: &str) -> String
     let y = column(table, enc.y.as_deref());
     let mut out = format!(
         "{kind}: {} by {}. {}.",
-        name_or(&enc.y, "value"),
-        name_or(&enc.x, "category"),
+        name_or(&rendered.table, &enc.y, "value"),
+        name_or(&rendered.table, &enc.x, "category"),
         count(table.rows.len(), one, many)
     );
     let found = extremes(table, y, |row| {
@@ -157,8 +162,12 @@ fn categorical(rendered: &Rendered, kind: &str, one: &str, many: &str) -> String
 fn scatter(rendered: &Rendered) -> String {
     let table = &rendered.table;
     let enc = &rendered.encodings;
-    let x_name = name_or(&enc.x, "x");
-    let y_name = name_or(&enc.y, "y");
+    let x_name = name_or(&rendered.table, &enc.x, "x");
+    let y_name = name_or(&rendered.table, &enc.y, "y");
+    let (x_field, y_field) = (
+        enc.x.as_deref().unwrap_or_default(),
+        enc.y.as_deref().unwrap_or_default(),
+    );
     let mut out = format!(
         "Scatter plot: {y_name} against {x_name}. {}.",
         count(table.rows.len(), "point", "points")
@@ -169,10 +178,10 @@ fn scatter(rendered: &Rendered) -> String {
     ) {
         out.push_str(&format!(
             " {x_name} from {} to {}, {y_name} from {} to {}.",
-            shown(table, &x_name, x_lo),
-            shown(table, &x_name, x_hi),
-            shown(table, &y_name, y_lo),
-            shown(table, &y_name, y_hi)
+            shown(table, x_field, x_lo),
+            shown(table, x_field, x_hi),
+            shown(table, y_field, y_lo),
+            shown(table, y_field, y_hi)
         ));
     }
     out
@@ -186,9 +195,9 @@ fn heatmap(rendered: &Rendered) -> String {
     let colour = column(table, enc.color.as_deref());
     let mut out = format!(
         "Heatmap: {} by {} and {}. {}.",
-        name_or(&enc.color, "value"),
-        name_or(&enc.x, "x"),
-        name_or(&enc.y, "y"),
+        name_or(&rendered.table, &enc.color, "value"),
+        name_or(&rendered.table, &enc.x, "x"),
+        name_or(&rendered.table, &enc.y, "y"),
         count(table.rows.len(), "cell", "cells")
     );
     let found = extremes(table, colour, |row| {
@@ -205,13 +214,14 @@ fn heatmap(rendered: &Rendered) -> String {
 fn histogram(rendered: &Rendered) -> String {
     let table = &rendered.table;
     let enc = &rendered.encodings;
-    let x_name = name_or(&enc.x, "value");
+    let x_name = name_or(&rendered.table, &enc.x, "value");
+    let x_field = enc.x.as_deref().unwrap_or_default();
     let mut out = format!("Histogram of {x_name}.");
     if let Some((lo, hi)) = range(table, column(table, enc.x.as_deref())) {
         out.push_str(&format!(
             " Values from {} to {}.",
-            shown(table, &x_name, lo),
-            shown(table, &x_name, hi)
+            shown(table, x_field, lo),
+            shown(table, x_field, hi)
         ));
     }
     out
@@ -227,7 +237,7 @@ fn kpi(rendered: &Rendered) -> String {
         Some(Cell::Number(n)) => shown(table, name, *n),
         other => cell_text(other),
     };
-    let mut out = format!("{}: {value}.", name_or(&enc.y, "Value"));
+    let mut out = format!("{}: {value}.", name_or(&rendered.table, &enc.y, "Value"));
     if rendered.options.gauge
         && let Some(Cell::Number(n)) = cell
     {
@@ -241,7 +251,7 @@ fn kpi(rendered: &Rendered) -> String {
 
 fn table(rendered: &Rendered) -> String {
     let table = &rendered.table;
-    let names: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
+    let names: Vec<&str> = table.columns.iter().map(|c| c.label.as_str()).collect();
     let mut out = format!("Table: {}.", count(table.rows.len(), "row", "rows"));
     if !names.is_empty() {
         out.push_str(&format!(" Columns: {}.", names.join(", ")));
@@ -284,8 +294,11 @@ fn column(table: &Table, name: Option<&str>) -> Option<usize> {
     name.and_then(|n| table.column_index(n))
 }
 
-fn name_or(name: &Option<String>, fallback: &str) -> String {
-    name.clone().unwrap_or_else(|| fallback.to_string())
+fn name_or(table: &Table, name: &Option<String>, fallback: &str) -> String {
+    match name {
+        Some(name) => table.label(name).to_string(),
+        None => fallback.to_string(),
+    }
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {

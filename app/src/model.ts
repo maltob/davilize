@@ -143,8 +143,8 @@ export const FILTER_OPS: { value: FilterOp; label: string; slots: ValueSlots }[]
 ];
 
 export const FILTER_SCOPES: { value: FilterScope; label: string }[] = [
-  { value: "row", label: "Rows" },
-  { value: "aggregate", label: "After totals" },
+  { value: "row", label: "Each row" },
+  { value: "aggregate", label: "Totals" },
 ];
 
 export const PARAM_TYPES: { value: ParamType; label: string }[] = [
@@ -240,8 +240,8 @@ export function withFormat(visual: Visual, field: string, format: NumberFormat |
 }
 
 /**
- * `next` with fields that were just added to the chart written as another chart over the same
- * dataset writes them, so money is set up once.
+ * `next` with fields that were just added to the chart written and called as another chart over
+ * the same dataset does, so money and names are set up once.
  */
 export function inheritFormats(previous: Visual, next: Visual, others: Visual[]): Visual {
   const before = formattableFields(previous);
@@ -250,6 +250,12 @@ export function inheritFormats(previous: Visual, next: Visual, others: Visual[])
     if (before.includes(field) || next.options?.formats?.[field]) continue;
     const format = others.find((v) => v.id !== next.id && v.dataset === next.dataset && v.options?.formats?.[field]);
     if (format) result = withFormat(result, field, format.options!.formats![field]);
+  }
+  const shown = outputNames(previous);
+  for (const output of outputNames(next)) {
+    if (shown.includes(output) || next.options?.names?.[output]) continue;
+    const name = others.find((v) => v.id !== next.id && v.dataset === next.dataset && v.options?.names?.[output]);
+    if (name) result = withName(result, output, name.options!.names![output]!);
   }
   return result;
 }
@@ -442,9 +448,71 @@ export function smartSlot(chart: Visual["chart"], column: ColumnView, slots: Slo
   );
 }
 
+/** A column name with spaces for its underscores. */
+function spaced(name: string): string {
+  return name.split(/[_ ]+/).filter(Boolean).join(" ") || name;
+}
+
+/** With a capital first letter, unless the first word has capitals of its own ("iPhone"). */
+function capitalised(text: string): string {
+  return /\p{Lu}/u.test(text.split(" ")[0] ?? "") ? text : text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+const AGG_WORDS = {
+  sum: "Sum of",
+  avg: "Average of",
+  min: "Minimum of",
+  max: "Maximum of",
+  count: "Count of",
+  count_distinct: "Distinct count of",
+} as const;
+
+/** What the chart calls a result column without a name of the user's, as it starts a title. */
+export function defaultLabel(visual: Visual, output: string): string {
+  const measure = visual.measures.find((m) => outputName(m) === output);
+  return measure && !measure.alias ? `${AGG_WORDS[measure.agg]} ${spaced(measure.field)}` : capitalised(spaced(output));
+}
+
+/** What people read for a result column of the chart. Follows dv-core's `Visual::label_of`. */
+export function labelOf(visual: Visual, output: string): string {
+  return visual.options?.names?.[output]?.trim() || defaultLabel(visual, output);
+}
+
+/** The visual with a result column called `name`; blank goes back to the readable default. */
+export function withName(visual: Visual, output: string, name: string): Visual {
+  const { names: before, ...rest } = visual.options ?? {};
+  const names = { ...before };
+  if (name.trim()) names[output] = name;
+  else delete names[output];
+  return { ...visual, options: Object.keys(names).length > 0 ? { ...rest, names } : rest };
+}
+
+/** "A, B and C". */
+function andList(items: string[]): string {
+  return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** A title from the chart's fields: what it measures, then what by ("Sum of revenue by region"). */
 export function autoTitle(visual: Visual): string {
-  const names = outputNames(visual);
-  return names.length ? names.join(" by ") : "Untitled visual";
+  const outputs = outputNames(visual);
+  if (outputs.length === 0) return "Untitled visual";
+  const { x, y } = visual.encodings;
+  if (visual.chart === "histogram" && x) return `Distribution of ${inSentence(visual, x)}`;
+  const measured = new Set(visual.measures.map(outputName));
+  // Without totals, Rows is what a chart of raw values is about.
+  const about = measured.size > 0 ? outputs.filter((o) => measured.has(o)) : visual.chart !== "table" && y ? [y] : [];
+  const by = outputs.filter((o) => !about.includes(o)).map((o) => inSentence(visual, o));
+  if (about.length === 0) return capitalised(andList(by));
+  const [first, ...others] = about;
+  const start = andList([labelOf(visual, first!), ...others.map((o) => inSentence(visual, o))]);
+  return by.length > 0 ? `${start} by ${andList(by)}` : start;
+}
+
+/** A label inside a sentence: a default one without its capital letter, a given one as it is. */
+function inSentence(visual: Visual, output: string): string {
+  if (visual.options?.names?.[output]?.trim()) return labelOf(visual, output);
+  const label = labelOf(visual, output);
+  return /\p{Lu}/u.test(output) ? label : label.charAt(0).toLowerCase() + label.slice(1);
 }
 
 export function familyOf(columns: ColumnView[] | undefined, name: string): Family | undefined {
@@ -1013,23 +1081,56 @@ export function pillLabel(pill: Pill): string {
   return `${name} of ${pill.field}`;
 }
 
-/** One filter in a few words for its chip: "region is West", "units at least 5", "@region". */
-export function describeFilter(filter: Filter): string {
-  const show = (value: unknown): string => {
-    if (value && typeof value === "object" && "param" in value) return `@${String((value as { param: unknown }).param)}`;
-    if (value === null) return "empty";
-    return String(value);
+/** Most values written out in a filter's label; the rest are counted, and all are in its tooltip. */
+const LISTED = 5;
+
+/** "A, B or C". */
+function orList(items: string[]): string {
+  return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`;
+}
+
+/** A filter value as people read it. A parameter is written @name. */
+export function valueText(value: unknown): string {
+  if (isParamRef(value)) return `@${value.param}`;
+  if (value === null) return "empty";
+  return String(value) || "(blank text)";
+}
+
+/** Whether a filter has the values its condition needs. Until then it filters nothing. */
+export function filterReady(filter: Filter): boolean {
+  const slots = FILTER_OPS.find((o) => o.value === filter.op)?.slots;
+  if (slots === "two") return filter.values.length === 2 && !filter.values.includes("");
+  return slots === "none" || filter.values.length > 0;
+}
+
+/** The report as it can be saved and exported, where a filter without its values is an error. */
+export function withoutUnfinishedFilters(report: Report): Report {
+  const waiting = (list: Filter[] | undefined) => (list ?? []).some((f) => !filterReady(f));
+  if (!report.visuals.some((v) => waiting(v.filters)) && !(report.dashboards ?? []).some((d) => waiting(d.filters))) return report;
+  return {
+    ...report,
+    visuals: report.visuals.map((v) => (waiting(v.filters) ? { ...v, filters: v.filters.filter(filterReady) } : v)),
+    dashboards: report.dashboards?.map((d) => (waiting(d.filters) ? { ...d, filters: d.filters?.filter(filterReady) } : d)),
   };
-  const values = filter.values.map(show);
+}
+
+/** The filter a field starts with: a choice among its values, or for other types one that is complete. */
+export function newFilter(column: ColumnView): Filter {
+  const choose = column.family === "text" || column.family === "bool";
+  return { field: column.name, op: choose ? "in" : "is_not_null", values: [] };
+}
+
+/** One filter in a few words for its chip: "region is West", "units at least 5", "@region". */
+export function describeFilter(filter: Filter, full = false): string {
+  if (!filterReady(filter)) return `${filter.field}: choose a value`;
+  const values = filter.values.map(valueText);
   switch (filter.op) {
     case "eq":
       return `${filter.field} is ${values[0] ?? "…"}`;
     case "ne":
       return `${filter.field} is not ${values[0] ?? "…"}`;
     case "in":
-      return values.length === 0
-        ? `${filter.field} is one of …`
-        : `${filter.field} is ${values.length <= 2 ? values.join(" or ") : `one of ${values.length} values`}`;
+      return `${filter.field} is ${orList(full || values.length <= LISTED ? values : [...values.slice(0, LISTED - 1), `${values.length - LISTED + 1} more`])}`;
     case "between":
       return `${filter.field} ${values[0] ?? "…"} to ${values[1] ?? "…"}`;
     case "is_null":

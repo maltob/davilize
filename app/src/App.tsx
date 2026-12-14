@@ -30,6 +30,8 @@ import {
   inheritFormats,
   addJoinedDataset,
   applySlots,
+  newFilter,
+  withoutUnfinishedFilters,
   autoTitle,
   blankDashboard,
   blankVisual,
@@ -420,7 +422,7 @@ export default function App() {
     if (target === "filter") {
       updateDraft((visual) => ({
         ...visual,
-        filters: [...visual.filters, { field: column.name, op: "is_not_null", values: [] }],
+        filters: [...visual.filters, newFilter(column)],
       }));
     } else {
       setSlot(target, pillFor(column, target, draft.chart));
@@ -894,8 +896,10 @@ export default function App() {
     }
     const target = path;
     await run("Saving report", async () => {
-      const stored = await api.saveReport(target, report);
-      setHist((h) => replace(h, stored));
+      const finished = withoutUnfinishedFilters(report);
+      const stored = await api.saveReport(target, finished);
+      // A filter still waiting for a value is left out of the file but stays on screen.
+      if (finished === report) setHist((h) => replace(h, stored));
       setReportPath(target);
       setReportDirty(false);
       notify(`Saved ${target}.`, "success");
@@ -906,7 +910,7 @@ export default function App() {
     const dir = await pickFolder();
     if (!dir) return;
     await run("Exporting", async () => {
-      const summary = await api.exportReport(report, format, dir, requestValues(report.parameters, paramValues));
+      const summary = await api.exportReport(withoutUnfinishedFilters(report), format, dir, requestValues(report.parameters, paramValues));
       const warnings = summary.warnings.length ? ` Skipped: ${summary.warnings.join("; ")}` : "";
       notify(`Wrote ${summary.files.length} file(s) to ${dir}.${warnings}`, summary.warnings.length ? "info" : "success");
     });
@@ -1389,7 +1393,7 @@ export default function App() {
                               if (field) updateDraft((v) => ({ ...v, filters: [...v.filters, { field, op: "in", values: [] }] }));
                             }}
                           />
-                          <ChartView spec={render.result.spec} label={render.result.title} showTable={builderTable} />
+                          <ChartView spec={render.result.spec} label={render.result.title} showTable={builderTable} tall />
                           <TryCharts visual={draft} recommendations={recommendations} onPick={pickRecommendation} />
                           {render.result.notes.map((note) => (
                             <p key={note} className="text-xs text-muted">

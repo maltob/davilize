@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ParameterForm } from "./Parameters";
 import { ValueInput } from "./ValueInput";
+import { ValuePicker } from "./ValuePicker";
 import type { ColumnView, Filter, FilterOp, FilterScope, Parameter, Visual } from "../types";
 import {
   FILTER_OPS,
@@ -8,6 +9,7 @@ import {
   filterFamily,
   filterFieldOptions,
   filterScope,
+  newFilter,
   valueDraft,
   valueDrafts,
   valueFromDraft,
@@ -46,7 +48,7 @@ export function FilterEditor({ title, filters, columns, parameters, visual, data
         <h3 className="text-sm font-semibold text-text">{title}</h3>
         <button
           type="button"
-          onClick={() => first && onChange([...filters, { field: first.name, op: "is_not_null", values: [] }])}
+          onClick={() => first && onChange([...filters, newFilter(first)])}
           disabled={!first}
           className="min-h-6 rounded-md border border-border px-2 py-0.5 text-xs hover:bg-surface-2 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
         >
@@ -104,6 +106,7 @@ export function FilterRow({
   const drafts = valueDrafts(filter);
   // Conditions met by whole values; for a range or words to find, a list of them is no help.
   const offered = scope === "row" && (filter.op === "eq" || filter.op === "ne" || filter.op === "in");
+  const picking = offered && filter.op === "in" && dataset !== undefined;
   const writeValues = (next: ValueDraft[]) => onChange({ ...filter, values: next.map((d) => valueFromDraft(d, family)) });
 
   const changeScope = (next: FilterScope) => {
@@ -121,7 +124,22 @@ export function FilterRow({
 
   return (
     <div className="flex flex-col gap-2 rounded-md bg-surface-2 p-2">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor={`filter-field-${index}`}>
+          Filter field
+        </label>
+        <select
+          id={`filter-field-${index}`}
+          className={`${control} w-full min-w-0 py-0.5`}
+          value={filter.field}
+          onChange={(e) => onChange({ ...filter, field: e.target.value })}
+        >
+          {fieldChoices.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
         {visual ? (
           <>
             <label className="sr-only" htmlFor={`filter-scope-${index}`}>
@@ -141,23 +159,8 @@ export function FilterRow({
             </select>
           </>
         ) : (
-          <span className="text-xs text-muted">Rows</span>
+          <span className="text-xs text-muted">Each row</span>
         )}
-        <label className="sr-only" htmlFor={`filter-field-${index}`}>
-          Filter field
-        </label>
-        <select
-          id={`filter-field-${index}`}
-          className={`${control} py-0.5`}
-          value={filter.field}
-          onChange={(e) => onChange({ ...filter, field: e.target.value })}
-        >
-          {fieldChoices.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
         <label className="sr-only" htmlFor={`filter-op-${index}`}>
           Filter condition
         </label>
@@ -191,7 +194,22 @@ export function FilterRow({
         </button>
       </div>
 
+      {picking && (
+        <ValuePicker
+          // A search for one field's values means nothing for another's.
+          key={filter.field}
+          id={`filter-${index}-values`}
+          field={filter.field}
+          dataset={dataset}
+          family={family}
+          values={filter.values}
+          parameters={parameters}
+          onNewParameter={onNewParameter}
+          onChange={(values) => onChange({ ...filter, values })}
+        />
+      )}
       {slots !== "none" &&
+        !picking &&
         drafts.map((draft, i) => (
           <ValueRow
             key={i}
@@ -207,7 +225,7 @@ export function FilterRow({
             onRemove={slots === "list" && drafts.length > 1 ? () => writeValues(drafts.filter((_, j) => j !== i)) : undefined}
           />
         ))}
-      {slots === "list" && (
+      {slots === "list" && !picking && (
         <button
           type="button"
           onClick={() => writeValues([...drafts, { kind: "text", text: "" }])}
@@ -249,7 +267,7 @@ function ValueRow({
   const declared = draft.kind === "param" && parameters.some((p) => p.name === draft.name);
 
   return (
-    <div className="flex flex-wrap items-center gap-2 pl-2">
+    <div className="flex flex-wrap items-center gap-2">
       <label htmlFor={`${id}-source`} className="text-xs text-muted">
         {label}
       </label>
@@ -286,7 +304,7 @@ function ValueRow({
           dataset={dataset}
           field={field}
           onCommit={(text) => onChange({ kind: "text", text })}
-          className={`${control} w-56 py-0.5`}
+          className={`${control} min-w-40 flex-1 py-0.5`}
         />
       )}
       {onRemove && (

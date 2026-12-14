@@ -119,6 +119,7 @@ pub fn prepare_with_cap(
         None => Table::from_batches(batches, cap)?,
     };
     for column in &mut table.columns {
+        column.label = visual.label_of(&column.name);
         if column.kind == Kind::Quantitative {
             column.format = visual.format_of(&column.name).cloned();
         }

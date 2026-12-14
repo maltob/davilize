@@ -16,6 +16,8 @@ export type CellValue = string | number | null;
 
 export interface ChartTable {
   columns: string[];
+  /** What people read for each column. */
+  labels: string[];
   /** The first TABLE_MAX_ROWS rows, in the order of the spec. */
   rows: CellValue[][];
   totalRows: number;
@@ -51,6 +53,8 @@ export interface SpecReading {
   columns: string[];
   /** Number formats by field. */
   formats: Record<string, NumberFormat>;
+  /** What people read for each field. */
+  labels: Record<string, string>;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -71,12 +75,13 @@ export function readSpec(spec: ChartSpec): SpecReading {
   const data = rowsOf(spec) ?? [...layers].reverse().map(rowsOf).find((rows) => rows !== null) ?? [];
 
   const formats = (isRecord(spec.usermeta) && isRecord(spec.usermeta.formats) ? spec.usermeta.formats : {}) as Record<string, NumberFormat>;
+  const labels = (isRecord(spec.usermeta) && isRecord(spec.usermeta.labels) ? spec.usermeta.labels : {}) as Record<string, string>;
 
   // dv-render draws a table as one text column per result column, with a row index to keep order.
   if (isRecord(spec.repeat) && Array.isArray(spec.repeat.column)) {
     const columns = spec.repeat.column.filter((c): c is string => typeof c === "string");
     const rows = [...data].sort((a, b) => Number(a.__row ?? 0) - Number(b.__row ?? 0));
-    return { kind: "table", rows, columns, formats };
+    return { kind: "table", rows, columns, formats, labels };
   }
 
   // dv-render records the chart type and its fields in `usermeta`; layered and pie specs need it.
@@ -87,7 +92,7 @@ export function readSpec(spec: ChartSpec): SpecReading {
     const kind = (kinds as readonly string[]).includes(meta.chart) ? (meta.chart as SpecReading["kind"]) : "other";
     const [x, y, color, size] = [pick("x"), pick("y"), pick("color"), pick("size")];
     const columns = [...new Set([x, y, color, size].filter((c): c is string => Boolean(c)))];
-    return { kind, rows: data, x, y, color, size, columns, formats };
+    return { kind, rows: data, x, y, color, size, columns, formats, labels };
   }
 
   const encoding: Record<string, unknown> = isRecord(spec.encoding) ? spec.encoding : {};
@@ -99,7 +104,7 @@ export function readSpec(spec: ChartSpec): SpecReading {
   const color = fieldOf(encoding.color);
   const size = fieldOf(encoding.size);
   const columns = [...new Set([x, y, color, size].filter((c): c is string => Boolean(c)))];
-  return { kind, rows: data, x, y, color, size, columns, formats };
+  return { kind, rows: data, x, y, color, size, columns, formats, labels };
 }
 
 /** A value as it appears in a table or a summary. Non-finite numbers are blank. */
@@ -226,21 +231,23 @@ function summaryText(reading: SpecReading): string {
     const format = field ? reading.formats[field] : undefined;
     return (value: number) => (format ? formatValue(format, value) : formatNumber(value));
   };
+  /** What people read for a field, or `other` without one. */
+  const name = (field: string | undefined, other: string) => (field ? (reading.labels[field] ?? field) : other);
   switch (reading.kind) {
     case "kpi": {
       const value = rows[0]?.[reading.y ?? ""];
-      return `${reading.y ?? "Value"}: ${value === undefined ? "" : typeof value === "number" ? shown(reading.y)(value) : labelOf(value)}.`;
+      return `${name(reading.y, "Value")}: ${value === undefined ? "" : typeof value === "number" ? shown(reading.y)(value) : labelOf(value)}.`;
     }
     case "histogram": {
       const range = rangeOf(rows, reading.x);
       const spread = range ? ` Values from ${shown(reading.x)(range[0])} to ${shown(reading.x)(range[1])}.` : "";
-      return `Histogram of ${reading.x ?? "value"}.${spread}`;
+      return `Histogram of ${name(reading.x, "value")}.${spread}`;
     }
     case "boxplot": {
-      const y = reading.y ?? "value";
+      const y = name(reading.y, "value");
       if (!reading.x) return `Box plot of ${y}.`;
       const groups = new Set(rows.map((row) => labelOf(row[reading.x ?? ""]))).size;
-      return `Box plot: ${y} by ${reading.x}. ${count(groups, "group", "groups")}.`;
+      return `Box plot: ${y} by ${name(reading.x, "")}. ${count(groups, "group", "groups")}.`;
     }
     case "bar":
     case "line":
@@ -272,17 +279,17 @@ function summaryText(reading: SpecReading): string {
       const noun = count(n, one, many);
       if (reading.kind === "combo" && reading.size) {
         const found = extremes(rows, reading.y, (row) => labelOf(row[reading.x ?? ""]));
-        return `${kind}: ${reading.y ?? "value"} (bars) and ${reading.size} (line) by ${reading.x ?? "category"}. ${noun}.${extremesText(found, shown(reading.y))}`;
+        return `${kind}: ${name(reading.y, "value")} (bars) and ${name(reading.size, "")} (line) by ${name(reading.x, "category")}. ${noun}.${extremesText(found, shown(reading.y))}`;
       }
       const found = extremes(rows, reading.y, (row) => {
         const label = labelOf(row[reading.x ?? ""]);
         return reading.color ? `${label} (${labelOf(row[reading.color])})` : label;
       });
-      return `${kind}: ${reading.y ?? "value"} by ${reading.x ?? "category"}. ${noun}.${extremesText(found, shown(reading.y))}`;
+      return `${kind}: ${name(reading.y, "value")} by ${name(reading.x, "category")}. ${noun}.${extremesText(found, shown(reading.y))}`;
     }
     case "scatter": {
-      const x = reading.x ?? "x";
-      const y = reading.y ?? "y";
+      const x = name(reading.x, "x");
+      const y = name(reading.y, "y");
       let text = `Scatter plot: ${y} against ${x}. ${count(n, "point", "points")}.`;
       const xr = rangeOf(rows, reading.x);
       const yr = rangeOf(rows, reading.y);
@@ -297,14 +304,14 @@ function summaryText(reading: SpecReading): string {
         reading.color,
         (row) => `${labelOf(row[reading.x ?? ""])}, ${labelOf(row[reading.y ?? ""])}`,
       );
-      return `Heatmap: ${reading.color ?? "value"} by ${reading.x ?? "x"} and ${reading.y ?? "y"}. ${count(n, "cell", "cells")}.${extremesText(found, shown(reading.color))}`;
+      return `Heatmap: ${name(reading.color, "value")} by ${name(reading.x, "x")} and ${name(reading.y, "y")}. ${count(n, "cell", "cells")}.${extremesText(found, shown(reading.color))}`;
     }
     case "map": {
       const what = reading.y ? count(n, "point", "points") : count(n, "shape", "shapes");
-      return `Map: ${what}.${reading.color ? ` Coloured by ${reading.color}.` : ""}`;
+      return `Map: ${what}.${reading.color ? ` Coloured by ${name(reading.color, "")}.` : ""}`;
     }
     case "table": {
-      const names = reading.columns.length > 0 ? ` Columns: ${reading.columns.join(", ")}.` : "";
+      const names = reading.columns.length > 0 ? ` Columns: ${reading.columns.map((c) => name(c, "")).join(", ")}.` : "";
       return `Table: ${count(n, "row", "rows")}.${names}`;
     }
     default:
@@ -334,6 +341,7 @@ export function chartTable(spec: ChartSpec): ChartTable {
   });
   return {
     columns: reading.columns,
+    labels: reading.columns.map((column) => reading.labels[column] ?? column),
     rows: all.slice(0, TABLE_MAX_ROWS),
     totalRows: all.length,
     truncated: all.length > TABLE_MAX_ROWS,

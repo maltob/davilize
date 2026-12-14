@@ -8,7 +8,12 @@ import {
   CHART_TYPES,
   aggregatesFor,
   defaultAgg,
+  defaultLabel,
+  labelOf,
+  withName,
   describeFilter,
+  filterReady,
+  newFilter,
   pillLabel,
   emptyChartHint,
   SLOTS,
@@ -124,8 +129,33 @@ interface ShelfProps {
   onFieldDrop: (column: ColumnView, target: FieldTarget) => void;
 }
 
+/** The name a chart gives one of its fields: as set, what it is called without one, and a way to set it. */
+interface Naming {
+  value: string;
+  fallback: string;
+  onChange: (name: string) => void;
+}
+
+function namingOf(visual: Visual, output: string | null | undefined, onChange: (patch: Partial<Visual>) => void): Naming | undefined {
+  if (!output) return undefined;
+  return {
+    value: visual.options?.names?.[output] ?? "",
+    fallback: defaultLabel(visual, output),
+    onChange: (name) => onChange({ options: withName(visual, output, name).options }),
+  };
+}
+
 /** The shelves for the given slots, in the order the slots are defined. */
-function SlotShelves({ keys, visual, slots, columns, onSlot, onSlotMove, onFieldDrop }: ShelfProps & { keys: Slot[] }) {
+function SlotShelves({
+  keys,
+  visual,
+  slots,
+  columns,
+  onSlot,
+  onSlotMove,
+  onFieldDrop,
+  onChange,
+}: ShelfProps & { keys: Slot[]; onChange: (patch: Partial<Visual>) => void }) {
   const emptyHint = emptyChartHint(visual.chart, slots);
   return (
     <>
@@ -140,6 +170,7 @@ function SlotShelves({ keys, visual, slots, columns, onSlot, onSlotMove, onField
           check={slotCheck(visual.chart, slot.key, slot.label)}
           describedBy={emptyHint ? "shelves-empty-hint" : undefined}
           slotKey={slot.key}
+          naming={namingOf(visual, visual.encodings[slot.key], onChange)}
           onDrop={(column, from) => (from ? onSlotMove(from, slot.key) : onFieldDrop(column, slot.key))}
           onChange={(pill) => onSlot(slot.key, pill)}
         />
@@ -259,6 +290,23 @@ export function MarksCard({
             );
           })}
         </div>
+        {CHART_TYPES.some((c) => recommended.includes(c.value) || whyNot(c.value, slots)) && (
+          // The radio buttons say the same in words, so this is for the eyes only.
+          <p aria-hidden="true" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted">
+            {recommended.length > 0 && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+                Suits these fields
+              </span>
+            )}
+            {CHART_TYPES.some((c) => whyNot(c.value, slots)) && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded-sm border border-dashed border-muted" />
+                Needs other fields
+              </span>
+            )}
+          </p>
+        )}
         {incomplete && (
           <p id="chart-type-hint" className="text-xs text-muted">
             {CHART_HINTS[visual.chart]}
@@ -271,6 +319,7 @@ export function MarksCard({
         <h3 className="text-xs font-medium text-muted">Marks</h3>
         <SlotShelves
           keys={markKeys}
+          onChange={onChange}
           visual={visual}
           slots={slots}
           columns={columns}
@@ -304,7 +353,7 @@ export function MarksCard({
             <option value="">None</option>
             {outputNames(visual).map((name) => (
               <option key={name} value={name}>
-                {name}
+                {labelOf(visual, name)}
               </option>
             ))}
           </select>
@@ -533,6 +582,7 @@ function ShelfSlot({
   slotKey,
   check,
   describedBy,
+  naming,
   onDrop,
   onChange,
 }: {
@@ -544,6 +594,7 @@ function ShelfSlot({
   slotKey: Slot;
   check: DropCheck;
   describedBy?: string;
+  naming?: Naming;
   onDrop: (column: ColumnView, from: Slot | null) => void;
   onChange: (pill: Pill | null) => void;
 }) {
@@ -563,7 +614,7 @@ function ShelfSlot({
       <span id={hintId} className="sr-only">
         {hint}
       </span>
-      {pill && <PillView label={label} pill={pill} column={column} slotKey={slotKey} onChange={onChange} />}
+      {pill && <PillView label={label} pill={pill} column={column} slotKey={slotKey} naming={naming} onChange={onChange} />}
       {showBody && (
         <p id={bodyId} className={`text-xs ${drag && !drag.valid ? "font-medium text-danger" : "text-muted"}`}>
           {drag ? drag.message : "Drag a field here"}
@@ -578,12 +629,14 @@ function PillView({
   pill,
   column,
   slotKey,
+  naming,
   onChange,
 }: {
   label: string;
   pill: Pill;
   column?: ColumnView;
   slotKey: Slot;
+  naming?: Naming;
   onChange: (pill: Pill | null) => void;
 }) {
   const id = `${label.replace(/\s+/g, "-").toLowerCase()}-${pill.field}`.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -655,6 +708,19 @@ function PillView({
                 </select>
               </label>
             )}
+            {naming && (
+              <label className="flex flex-col gap-1 text-xs font-medium text-muted">
+                Name in the chart
+                <input
+                  type="text"
+                  aria-label={`Name of ${pill.field} in the chart`}
+                  value={naming.value}
+                  placeholder={naming.fallback}
+                  onChange={(event) => naming.onChange(event.target.value)}
+                  className={control}
+                />
+              </label>
+            )}
           </div>
         )}
       </PopoverButton>
@@ -706,62 +772,78 @@ function FiltersShelf({
       aria-label="Filters shelf"
       aria-describedby="filters-shelf-hint"
       {...dropProps(valid, onDrop, setDrag)}
-      className={`flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-dashed px-2 py-1 ${dropClass(drag)}`}
+      className={`flex min-h-9 items-start gap-x-2 rounded-md border border-dashed px-2 py-1 ${dropClass(drag)}`}
     >
-      <h3 className="w-14 shrink-0 text-xs font-medium text-muted">Filters</h3>
+      <h3 className="w-14 shrink-0 text-xs font-medium leading-7 text-muted">Filters</h3>
       <p id="filters-shelf-hint" className="sr-only">
-        Filters keep rows that match. After totals filters apply to measure totals.
+        Filters keep rows that match. Filters on totals apply to measure totals.
       </p>
-      {filters.map((filter, index) => (
-        <PopoverButton
-          key={`${index}-${opened === index}`}
-          initialOpen={opened === index}
-          dialogLabel={`Filter on ${filter.field}`}
-          ariaLabel={`Edit filter: ${describeFilter(filter)}`}
-          className="inline-flex min-h-7 max-w-72 items-center gap-1 rounded-md border border-border bg-surface px-2 text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
-          trigger={
-            <>
-              <Icon name="filter" size={13} className="text-muted" />
-              <span className="truncate">{describeFilter(filter)}</span>
-            </>
-          }
-        >
-          {(close) => (
-            <>
-              <FilterRow
-                index={index}
-                filter={filter}
-                visual={visual}
-                dataset={visual.dataset}
-                columns={columns}
-                parameters={parameters}
-                onNewParameter={onNewParameter}
-                onChange={(next) => write(filters.map((f, i) => (i === index ? next : f)))}
-                onRemove={() => {
-                  close();
-                  write(filters.filter((_, i) => i !== index));
-                }}
-              />
-              <button type="button" onClick={close} className={`${control} self-end font-medium`}>
-                Done
-              </button>
-            </>
-          )}
-        </PopoverButton>
-      ))}
-      {drag ? (
-        <p className="text-xs text-muted">{drag.message}</p>
-      ) : (
-        <button
-          type="button"
-          onClick={() => first && write([...filters, { field: first.name, op: "is_not_null", values: [] }])}
-          disabled={!first}
-          className="inline-flex min-h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted hover:bg-surface hover:text-text disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          <Icon name="plus" size={13} />
-          Add filter
-        </button>
-      )}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+        {filters.map((filter, index) => (
+          <div
+            key={`${index}-${opened === index}`}
+            className={`inline-flex min-w-0 max-w-full items-stretch rounded-md border bg-surface ${filterReady(filter) ? "border-border" : "border-dashed border-muted"}`}
+          >
+            <PopoverButton
+              initialOpen={opened === index}
+              dialogLabel={`Filter on ${filter.field}`}
+              ariaLabel={`Edit filter: ${describeFilter(filter)}`}
+              title={describeFilter(filter, true)}
+              className="inline-flex min-h-7 max-w-full items-center gap-1 rounded-l-md px-2 py-0.5 text-left text-sm text-text hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+              trigger={
+                <>
+                  <Icon name="filter" size={13} className="shrink-0 text-muted" />
+                  <span className="min-w-0 break-words">{describeFilter(filter)}</span>
+                </>
+              }
+            >
+              {(close) => (
+                <>
+                  <FilterRow
+                    index={index}
+                    filter={filter}
+                    visual={visual}
+                    dataset={visual.dataset}
+                    columns={columns}
+                    parameters={parameters}
+                    onNewParameter={onNewParameter}
+                    onChange={(next) => write(filters.map((f, i) => (i === index ? next : f)))}
+                    onRemove={() => {
+                      close();
+                      write(filters.filter((_, i) => i !== index));
+                    }}
+                  />
+                  <button type="button" onClick={close} className={`${control} self-end font-medium`}>
+                    Done
+                  </button>
+                </>
+              )}
+            </PopoverButton>
+            <button
+              type="button"
+              onClick={() => write(filters.filter((_, i) => i !== index))}
+              aria-label={`Remove ${filter.field} from Filters`}
+              title="Remove"
+              className="flex w-6 shrink-0 items-center justify-center rounded-r-md text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <Icon name="x" size={13} />
+            </button>
+          </div>
+        ))}
+        {drag ? (
+          <p className="text-xs text-muted">{drag.message}</p>
+        ) : (
+          <button
+            type="button"
+            onClick={() => first && write([...filters, newFilter(first)])}
+            disabled={!first}
+            className="inline-flex min-h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted hover:bg-surface hover:text-text disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <Icon name="plus" size={13} />
+            Add filter
+          </button>
+        )}
+      </div>
     </section>
   );
 }

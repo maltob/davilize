@@ -36,6 +36,8 @@ pub fn build_spec(visual: &Visual, table: &Table, notes: &[String]) -> Result<Va
     }
     .map(|spec| with_legend(spec, &visual.options))
     .map(|spec| with_formats(spec, visual, table))
+    .map(with_short_axes)
+    .map(|spec| with_labels(spec, table))
     .map(|spec| with_meta(spec, visual, table))
 }
 
@@ -188,6 +190,84 @@ fn with_formats(mut spec: Value, visual: &Visual, table: &Table) -> Value {
     spec
 }
 
+/// Runs `edit` on the spec's encodings: its own and each layer's.
+fn each_encoding(spec: &mut Value, edit: &mut impl FnMut(&mut Map<String, Value>)) {
+    if let Some(encoding) = spec.get_mut("encoding").and_then(Value::as_object_mut) {
+        edit(encoding);
+    }
+    for layer in spec
+        .get_mut("layer")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        each_encoding(layer, edit);
+    }
+}
+
+/// Shortens large numbers on axes and legends ("2B") whose field has no format of its own.
+/// Smaller ones keep the labels Vega gives them.
+fn with_short_axes(mut spec: Value) -> Value {
+    let short = numfmt::expr(&NumberFormat::default(), "datum.value", true);
+    let label = format!(
+        "abs(datum.value) >= {} ? ({short}) : datum.label",
+        numfmt::AXIS_SHORT_FROM
+    );
+    each_encoding(&mut spec, &mut |encoding| {
+        for (channel, guide) in [
+            ("x", "axis"),
+            ("y", "axis"),
+            ("color", "legend"),
+            ("size", "legend"),
+        ] {
+            let Some(def) = encoding.get_mut(channel) else {
+                continue;
+            };
+            let hidden = def.get(guide).is_some_and(Value::is_null);
+            let written = def
+                .get(guide)
+                .is_some_and(|g| g.get("format").is_some() || g.get("labelExpr").is_some());
+            if def["type"] == "quantitative" && !hidden && !written {
+                def[guide]["labelExpr"] = json!(label);
+            }
+        }
+    });
+    spec
+}
+
+/// Titles axes, legends and tooltips with the columns' labels. Titles set to something else
+/// ("Number of rows", or none) stay.
+fn with_labels(mut spec: Value, table: &Table) -> Value {
+    fn label<'a>(table: &'a Table, name: &Value) -> Option<&'a str> {
+        let name = name.as_str()?;
+        let column = table.columns.iter().find(|c| c.name == name)?;
+        Some(&column.label)
+    }
+    fn titled(table: &Table, def: &mut Value) {
+        let Some(map) = def.as_object_mut() else {
+            return;
+        };
+        if let Some(axis) = map.get_mut("axis").and_then(Value::as_object_mut)
+            && let Some(text) = axis.get("title").and_then(|t| label(table, t))
+        {
+            axis.insert("title".into(), json!(text));
+        }
+        let source = map.get("title").or_else(|| map.get("field"));
+        if let Some(text) = source.and_then(|s| label(table, s)) {
+            map.insert("title".into(), json!(text));
+        }
+    }
+    each_encoding(&mut spec, &mut |encoding| {
+        for def in encoding.values_mut() {
+            match def.as_array_mut() {
+                Some(list) => list.iter_mut().for_each(|d| titled(table, d)),
+                None => titled(table, def),
+            }
+        }
+    });
+    spec
+}
+
 /// Records the chart type and its fields in `usermeta`, which Vega-Lite ignores. The app reads
 /// it to describe the chart and to show it as a table, whatever marks and layers drew it.
 fn with_meta(mut spec: Value, visual: &Visual, table: &Table) -> Value {
@@ -206,6 +286,12 @@ fn with_meta(mut spec: Value, visual: &Visual, table: &Table) -> Value {
         if !formats.is_empty() {
             map["usermeta"]["formats"] = Value::Object(formats);
         }
+        map["usermeta"]["labels"] = table
+            .columns
+            .iter()
+            .map(|c| (c.name.clone(), json!(c.label)))
+            .collect::<Map<_, _>>()
+            .into();
     }
     spec
 }
@@ -599,8 +685,9 @@ fn treemap(
     spec.insert(
         "layer".into(),
         json!([
-            {"mark": {"type": "rect", "tooltip": {"content": "data"}, "stroke": "#ffffff", "strokeWidth": 2},
+            {"mark": {"type": "rect", "tooltip": true, "stroke": "#ffffff", "strokeWidth": 2},
              "encoding": {
+                "tooltip": [{"field": x.name, "type": "nominal"}, {"field": y.name, "type": "quantitative"}],
                 "x": unit("__x0", false), "x2": {"field": "__x1"},
                 "y": unit("__y0", true), "y2": {"field": "__y1"},
                 "color": {"field": x.name, "type": "nominal", "legend": null, "sort": null}}},
@@ -872,7 +959,7 @@ fn kpi(
             {"mark": {"type": "text", "fontSize": 56, "fontWeight": "bold", "baseline": "middle", "tooltip": true},
              "encoding": {"text": {"field": y.name, "type": "quantitative", "format": ",.4~f"}}},
             {"mark": {"type": "text", "fontSize": 14, "dy": 48, "opacity": 0.7},
-             "encoding": {"text": {"value": y.name}}}
+             "encoding": {"text": {"value": table.label(&y.name)}}}
         ]),
     );
     Ok(Value::Object(spec))
@@ -922,7 +1009,7 @@ fn gauge(visual: &Visual, table: &Table, y: &Field, title: Value) -> Result<Valu
              "encoding": {"text": {"field": y.name, "type": "quantitative", "format": ",.4~f"}}},
             {"transform": first,
              "mark": {"type": "text", "fontSize": 13, "baseline": "top", "dy": 8, "opacity": 0.7},
-             "encoding": {"text": {"value": format!("{} (0 to {})", y.name, crate::summary::shown(table, &y.name, end))}}}
+             "encoding": {"text": {"value": format!("{} (0 to {})", table.label(&y.name), crate::summary::shown(table, &y.name, end))}}}
         ]),
     );
     Ok(Value::Object(spec))

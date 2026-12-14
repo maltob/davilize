@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { aggregatesFor, defaultAgg, emptyChartHint, expectedKind, formattableFields, inheritFormats, pillFor, smartSlot, withFormat } from "./model.ts";
-import type { ColumnView, Visual } from "./types.ts";
+import { aggregatesFor, autoTitle, labelOf, withName, defaultAgg, describeFilter, emptyChartHint, expectedKind, formattableFields, inheritFormats, pillFor, smartSlot, withFormat, withoutUnfinishedFilters } from "./model.ts";
+import type { ColumnView, FilterOp, Report, Visual } from "./types.ts";
 
 const col = (name: string, family: ColumnView["family"], role: ColumnView["role"]): ColumnView => ({
   name,
@@ -118,4 +118,49 @@ test("a number format belongs to a field, and other charts of the field start wi
   assert.deepEqual(inheritFormats(blank, chart("b", "sum"), [money]).options, money.options);
   // Set back to automatic, it stays so.
   assert.equal(inheritFormats(chart("b", "sum"), chart("b", "sum"), [money]).options, undefined);
+});
+
+test("a filter's label names its values, and says when they are missing", () => {
+  const of = (op: FilterOp, ...values: unknown[]) => describeFilter({ field: "agency", op, values });
+  assert.equal(of("in"), "agency: choose a value");
+  assert.equal(of("between", 5, ""), "agency: choose a value");
+  assert.equal(of("is_not_null"), "agency is not empty");
+  assert.equal(of("in", "A"), "agency is A");
+  assert.equal(of("in", "A", "B", { param: "p" }), "agency is A, B or @p");
+  assert.equal(of("in", ..."ABCDEFG"), "agency is A, B, C, D or 3 more");
+  assert.equal(describeFilter({ field: "agency", op: "in", values: [..."ABCDEFG"] }, true), "agency is A, B, C, D, E, F or G");
+});
+
+test("filters without values are left out of saved and exported reports", () => {
+  const done = { field: "region", op: "eq", values: ["West"] };
+  const waiting = { field: "region", op: "in", values: [] };
+  const report = (filters: unknown[]) => ({ visuals: [{ id: "a", filters }], dashboards: [{ filters }] }) as unknown as Report;
+  assert.deepEqual(withoutUnfinishedFilters(report([done, waiting])), report([done]));
+  const finished = report([done]);
+  assert.equal(withoutUnfinishedFilters(finished), finished);
+});
+
+test("titles say what is measured, then by what, in words", () => {
+  const base = { id: "a", title: "", dataset: "d", filters: [], sort: null, limit: null };
+  const avg = { field: "total_outlayed_amount", agg: "avg" as const };
+  const chart = (over: Partial<Visual>) => ({ ...base, chart: "bar", encodings: {}, dimensions: [], measures: [], ...over }) as Visual;
+  const bar = chart({ encodings: { x: "recipient_name", y: "avg_total_outlayed_amount" }, dimensions: ["recipient_name"], measures: [avg] });
+  assert.equal(autoTitle(bar), "Average of total outlayed amount by recipient name");
+  assert.equal(labelOf(bar, "recipient_name"), "Recipient name");
+  const named = withName(bar, "avg_total_outlayed_amount", "Typical award");
+  assert.equal(autoTitle(named), "Typical award by recipient name");
+  assert.deepEqual(withName(named, "avg_total_outlayed_amount", " ").options, {});
+  assert.equal(autoTitle(chart({ chart: "scatter", encodings: { x: "price", y: "VAT_rate" } })), "VAT rate by price");
+  assert.equal(autoTitle(chart({ chart: "histogram", encodings: { x: "unit_price", y: "count_unit_price" }, measures: [{ field: "unit_price", agg: "count" }] })), "Distribution of unit price");
+  assert.equal(autoTitle(chart({ chart: "table", dimensions: ["region", "product", "day"] })), "Region, product and day");
+  assert.equal(autoTitle(chart({})), "Untitled visual");
+});
+
+test("a field added to a chart is called what another chart calls it", () => {
+  const before = { id: "b", title: "", dataset: "d", chart: "bar", encodings: {}, dimensions: [], measures: [], filters: [] } as Visual;
+  const other = withName({ ...before, id: "a", dimensions: ["region"] }, "region", "Sales region");
+  const next = { ...before, dimensions: ["region"] };
+  assert.equal(labelOf(inheritFormats(before, next, [other]), "region"), "Sales region");
+  // Clearing a name in a chart that has the field already keeps it cleared.
+  assert.equal(labelOf(inheritFormats(next, next, [other]), "region"), "Region");
 });

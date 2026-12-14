@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, toApiError } from "./api";
 import type { ApiError, Filter, Parameter, RenderedVisual, Visual } from "./types";
-import { emptyChartHint, hasFields, requestValues } from "./model";
+import { emptyChartHint, filterReady, hasFields, requestValues } from "./model";
 
 export interface RenderState {
   loading: boolean;
@@ -74,9 +74,11 @@ export function useRender(
     let current = true;
     setState((prev) => ({ ...prev, loading: true }));
     const timer = window.setTimeout(() => {
+      // A filter still waiting for its values does not apply yet; its label says so.
+      const ready = { ...visual, filters: visual.filters.filter(filterReady) };
       const request = dashboardFilters
-        ? api.renderDashboardVisual(visual, dashboardFilters, parameters, requested)
-        : api.renderVisual(visual, parameters, requested);
+        ? api.renderDashboardVisual(ready, dashboardFilters.filter(filterReady), parameters, requested)
+        : api.renderVisual(ready, parameters, requested);
       request
         .then((result) => {
           if (current) setState({ loading: false, result, error: null });

@@ -2,6 +2,28 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
+## Unreleased
+
+### Added
+- A filter's "is one of" condition is a searchable list of the column's values to tick. A filter on a text field starts this way.
+- Each filter has a button that removes it, as fields on the other shelves do.
+- A field can be renamed in a chart: click it on its shelf and fill in **Name in the chart**. New charts of the same dataset use that name too.
+- A key under the chart types explains the dot (suits these fields) and the dashed outline (needs other fields).
+
+### Changed
+- Axis titles, legends, tooltips, table headers, chart descriptions and Excel headers use readable names: "Average of total outlayed amount" instead of `avg_total_outlayed_amount`. CSV and Parquet exports keep the column names.
+- Automatic chart titles say what is measured first: "Sum of revenue by region". Charts that are already saved keep their titles.
+- Axes shorten numbers from a million ("2B") without a number format.
+- A table chart uses the height of the window, and is as wide as its content.
+- Filters apply to "Each row" or to "Totals" (were "Rows" and "After totals").
+- A filter's label shows all of its text, on several lines if needed, with up to five values written out. Its tooltip lists them all.
+- A filter that is still waiting for a value no longer stops the chart with an error: it applies once it has one, and is left out of saved and exported reports until then.
+
+### Fixed
+- The filter window scrolled sideways when the data had a long column name.
+- The note that the app works offline covered the chart tabs.
+- Close values on an axis with large numbers could have the same label.
+
 ## 0.6.4 (2026-12-13)
 
 ### Added

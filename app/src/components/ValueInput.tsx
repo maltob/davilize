@@ -2,11 +2,41 @@ import { useEffect, useId, useState } from "react";
 import { api } from "../api";
 
 /** Values offered at once. Typing narrows them, so a column with more is still easy to search. */
-const OFFERED = 50;
+export const OFFERED = 50;
 
 interface Offer {
   value: string;
   count: number;
+}
+
+/**
+ * A column's most common values that contain `search`, read while `open`. `offers` is null until
+ * the first are in, and when they can't be read: the list is a convenience, values can be typed.
+ */
+export function useColumnValues(dataset: string | undefined, field: string, search: string, open: boolean) {
+  const [state, setState] = useState<{ offers: Offer[] | null; loadedFor: string | null }>({ offers: null, loadedFor: null });
+  useEffect(() => {
+    if (!open || !dataset) return;
+    let current = true;
+    const timer = window.setTimeout(
+      () => {
+        api
+          .columnValues(dataset, field, search, OFFERED)
+          .then((table) => {
+            if (!current) return;
+            const offers = table.rows.map((row) => ({ value: row[0] ?? "", count: Number(row[1]) }));
+            setState({ offers, loadedFor: search });
+          })
+          .catch(() => current && setState({ offers: null, loadedFor: search }));
+      },
+      search ? 200 : 0,
+    );
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, dataset, field, search]);
+  return state;
 }
 
 /**
@@ -37,34 +67,13 @@ export function ValueInput({
   // Follow edits made elsewhere (a removed filter shifts rows), but keep typing in progress.
   useEffect(() => setText(value), [value]);
   const [open, setOpen] = useState(false);
-  const [offers, setOffers] = useState<Offer[] | null>(null);
   const [active, setActive] = useState(-1);
   const listId = useId();
   // A value already chosen is not a search: opening the list then shows every value.
   const search = text === value ? "" : text;
 
-  useEffect(() => {
-    if (!open || !dataset) return;
-    let current = true;
-    const timer = window.setTimeout(
-      () => {
-        api
-          .columnValues(dataset, field, search, OFFERED)
-          .then((table) => {
-            if (!current) return;
-            setOffers(table.rows.map((row) => ({ value: row[0] ?? "", count: Number(row[1]) })));
-            setActive(-1);
-          })
-          // The list is a convenience: without it the value can still be typed.
-          .catch(() => current && setOffers(null));
-      },
-      search ? 200 : 0,
-    );
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [open, dataset, field, search]);
+  const { offers } = useColumnValues(dataset, field, search, open);
+  useEffect(() => setActive(-1), [offers]);
 
   const commit = (next: string) => {
     setText(next);

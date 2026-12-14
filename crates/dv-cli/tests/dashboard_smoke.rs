@@ -62,9 +62,10 @@ fn variant(dir: &Path, mutate: impl FnOnce(&mut Value)) -> PathBuf {
 }
 
 /// The number of `"region":"` keys in the page's chart data: one per row of a
-/// region chart, across every placement of that chart.
+/// region chart, across every placement of that chart. The column's label, "Region", is
+/// written the same way and is not a row.
 fn region_rows(page: &str) -> usize {
-    page.matches("\"region\":\"").count()
+    page.matches("\"region\":\"").count() - page.matches("\"region\":\"Region\"").count()
 }
 
 #[test]

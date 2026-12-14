@@ -45,6 +45,8 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Column {
     pub name: String,
+    /// What people read for it, in titles and headers.
+    pub label: String,
     pub kind: Kind,
     /// How its numbers are written, when the chart says.
     pub format: Option<NumberFormat>,
@@ -83,6 +85,12 @@ impl Table {
             .as_ref()
     }
 
+    /// What people read for a column.
+    pub fn label<'a>(&'a self, name: &'a str) -> &'a str {
+        let column = self.columns.iter().find(|c| c.name == name);
+        column.map_or(name, |c| c.label.as_str())
+    }
+
     /// Number of rows dropped by the cap.
     pub fn dropped_rows(&self) -> usize {
         self.total_rows - self.rows.len()
@@ -105,6 +113,7 @@ impl Table {
                 .iter()
                 .map(|f| Column {
                     name: f.name().clone(),
+                    label: f.name().clone(),
                     kind: Kind::of(f.data_type()),
                     format: None,
                 })

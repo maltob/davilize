@@ -16,12 +16,12 @@ export interface MenuItem {
 }
 
 /** Where a floating menu or popover opens: under its button, lined up with its left or right edge. */
-function placeUnder(button: HTMLElement | null, align: "left" | "right"): Record<string, number> {
+function placeUnder(button: HTMLElement | null, align: "left" | "right", width = 0): Record<string, number> {
   const rect = button?.getBoundingClientRect();
   if (!rect) return { left: 0, top: 0 };
   return align === "right"
     ? { right: Math.max(8, window.innerWidth - rect.right), top: rect.bottom + 4 }
-    : { left: Math.max(8, rect.left), top: rect.bottom + 4 };
+    : { left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), top: rect.bottom + 4 };
 }
 
 /** Closes when the pointer goes down outside `ref` while `open`. */
@@ -159,6 +159,9 @@ export function MenuButton({
  * A button that opens a small dialog of controls under it (for example a filter's editor).
  * Escape or an outside click closes it; `children` receives a function that closes it.
  */
+/** The width of a popover where the window allows it: 26rem. */
+const POPOVER_WIDTH = 416;
+
 export function PopoverButton({
   trigger,
   dialogLabel,
@@ -185,7 +188,7 @@ export function PopoverButton({
   const buttonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!initialOpen) return;
-    setAt(placeUnder(buttonRef.current, align));
+    setAt(placeUnder(buttonRef.current, align, POPOVER_WIDTH));
     setOpen(true);
     // Only on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -195,7 +198,9 @@ export function PopoverButton({
   useOutsideClose(open, wrapRef, close);
 
   useEffect(() => {
-    if (open) dialogRef.current?.querySelector<HTMLElement>("select, input, button, textarea")?.focus();
+    const dialog = open ? dialogRef.current : null;
+    const first = dialog?.querySelector<HTMLElement>("[data-autofocus]") ?? dialog?.querySelector<HTMLElement>("select, input, button, textarea");
+    first?.focus();
   }, [open]);
 
   return (
@@ -220,7 +225,7 @@ export function PopoverButton({
         aria-label={ariaLabel}
         title={title}
         onClick={() => {
-          setAt(placeUnder(buttonRef.current, align));
+          setAt(placeUnder(buttonRef.current, align, POPOVER_WIDTH));
           setOpen((o) => !o);
         }}
       >

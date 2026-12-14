@@ -676,6 +676,11 @@ pub struct ChartOptions {
     /// to their sum, average, minimum and maximum, not to a count of them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub formats: BTreeMap<String, NumberFormat>,
+    /// What the chart calls its fields in axis titles, legends, tooltips and table headers, by
+    /// result column (a dimension, or a measure's output name). The others are called by a
+    /// readable form of their name; see [`Visual::label_of`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, String>,
 }
 
 /// How a field's numbers are written.
@@ -970,9 +975,57 @@ impl Visual {
         }
     }
 
+    /// What people read for a result column: the name the chart gives it, or else a readable
+    /// form of its own: "Recipient name" for `recipient_name`, "Sum of net revenue" for the
+    /// sum of `net_revenue`. The app's `labelOf` (app/src/model.ts) follows the same rules.
+    pub fn label_of(&self, output: &str) -> String {
+        if let Some(name) = self.options.names.get(output)
+            && !name.trim().is_empty()
+        {
+            return name.trim().to_string();
+        }
+        match self.measures.iter().find(|m| m.output_name() == output) {
+            Some(m) if m.alias.is_none() => {
+                let field = spaced(&m.field);
+                match m.agg {
+                    Aggregate::Sum => format!("Sum of {field}"),
+                    Aggregate::Avg => format!("Average of {field}"),
+                    Aggregate::Min => format!("Minimum of {field}"),
+                    Aggregate::Max => format!("Maximum of {field}"),
+                    Aggregate::Count => format!("Count of {field}"),
+                    Aggregate::CountDistinct => format!("Distinct count of {field}"),
+                }
+            }
+            _ => capitalised(&spaced(output)),
+        }
+    }
+
     /// Whether running this visual needs DuckDB's `fts` extension (a `matches` filter).
     pub fn needs_text_search(&self) -> bool {
         self.filters.iter().any(|f| f.op == FilterOp::Matches)
+    }
+}
+
+/// A column name with spaces for its underscores.
+fn spaced(name: &str) -> String {
+    let words: Vec<&str> = name.split(['_', ' ']).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        name.to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// With a capital first letter, unless the first word has capitals of its own ("iPhone").
+fn capitalised(text: &str) -> String {
+    let first = text.split(' ').next().unwrap_or_default();
+    if first.chars().any(char::is_uppercase) {
+        return text.to_string();
+    }
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 

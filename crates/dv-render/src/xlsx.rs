@@ -26,7 +26,7 @@ pub fn workbook(visuals: &[Rendered]) -> Result<Vec<u8>, RenderError> {
 
         for (col, column) in visual.table.columns.iter().enumerate() {
             sheet
-                .write_string_with_format(0, col as u16, &column.name, &header)
+                .write_string_with_format(0, col as u16, &column.label, &header)
                 .map_err(xlsx_error)?;
         }
         let formats: Vec<Option<Format>> = visual

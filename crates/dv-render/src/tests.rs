@@ -80,10 +80,12 @@ fn bar_spec_matches_golden() {
         "config": crate::style::chart_config(),
         "mark": {"type": "bar", "tooltip": true},
         "encoding": {
-            "x": {"field": "region", "type": "nominal", "sort": null},
-            "y": {"field": "total_revenue", "type": "quantitative"}
+            "x": {"field": "region", "type": "nominal", "sort": null, "title": "Region"},
+            "y": {"field": "total_revenue", "type": "quantitative", "title": "Total revenue",
+                  "axis": {"labelExpr": rendered.spec["encoding"]["y"]["axis"]["labelExpr"]}}
         },
-        "usermeta": {"chart": "bar", "x": "region", "y": "total_revenue", "color": null, "size": null}
+        "usermeta": {"chart": "bar", "x": "region", "y": "total_revenue", "color": null, "size": null,
+                     "labels": {"region": "Region", "total_revenue": "Total revenue"}}
     });
     assert_eq!(rendered.spec, expected);
     assert!(rendered.notes.is_empty());
@@ -115,7 +117,7 @@ fn line_spec_adds_colour_and_points() {
     );
     assert_eq!(
         spec["encoding"]["color"],
-        json!({"field": "g", "type": "nominal"})
+        json!({"field": "g", "type": "nominal", "title": "G"})
     );
 }
 
@@ -637,7 +639,7 @@ fn dashboard_charts_fill_their_cell_and_refit_on_resize() {
 fn report_without_dashboards_keeps_the_plain_layout() {
     let page = html_report("r", &[dashboard_chart("p", "Plain")], &Scripts::Cdn).unwrap();
     assert!(page.contains("<section class=\"visual\">"));
-    assert!(page.contains("<div class=\"chart\" id=\"chart-0\" role=\"img\" aria-label=\"Bar chart: total_revenue by region."));
+    assert!(page.contains("<div class=\"chart\" id=\"chart-0\" role=\"img\" aria-label=\"Bar chart: Total revenue by Region."));
     assert!(!page.contains("dashboard"));
 }
 
@@ -761,7 +763,7 @@ fn svg_draws_a_table_grid_with_header_and_escaped_cells() {
     v.title = "People".into();
     let text = svg::render(&prepare(&v, &[data]).unwrap()).unwrap();
     assert!(text.starts_with("<svg "));
-    assert!(text.contains(">name</text>") && text.contains(">total</text>"));
+    assert!(text.contains(">Name</text>") && text.contains(">Total</text>"));
     assert!(text.contains("a &amp; b") && text.contains("&lt;script&gt;"));
     assert!(!text.contains("<script>"));
     // Numbers are right-aligned, text left-aligned.
@@ -845,7 +847,7 @@ fn bar_summary_names_the_measure_axis_count_and_extremes() {
     .unwrap();
     assert_eq!(
         crate::chart_summary(&rendered),
-        "Bar chart: total_revenue by region. 2 bars. Highest: North 150, lowest: South 60."
+        "Bar chart: Total revenue by Region. 2 bars. Highest: North 150, lowest: South 60."
     );
 }
 
@@ -883,7 +885,7 @@ fn scatter_and_table_summaries_describe_their_data() {
     .unwrap();
     assert_eq!(
         crate::chart_summary(&scatter),
-        "Scatter plot: y against x. 3 points. x from 1 to 4, y from 5 to 10."
+        "Scatter plot: Y against X. 3 points. X from 1 to 4, Y from 5 to 10."
     );
 
     let table = prepare(
@@ -893,7 +895,7 @@ fn scatter_and_table_summaries_describe_their_data() {
     .unwrap();
     let summary = crate::chart_summary(&table);
     assert!(
-        summary.starts_with("Table: 2 rows. Columns: region, total_revenue"),
+        summary.starts_with("Table: 2 rows. Columns: Region, Total revenue"),
         "{summary}"
     );
 }
@@ -967,10 +969,10 @@ fn html_charts_are_images_named_by_their_summary_with_a_data_table() {
     .unwrap();
     let page = html_report("R", &[rendered], &Scripts::Cdn).unwrap();
     assert!(page.contains(
-        "role=\"img\" aria-label=\"Bar chart: total_revenue by region. 2 bars. Highest: North 150, lowest: South 60.\""
+        "role=\"img\" aria-label=\"Bar chart: Total revenue by Region. 2 bars. Highest: North 150, lowest: South 60.\""
     ));
     assert!(page.contains("<details class=\"data\">"));
-    assert!(page.contains("<th scope=\"col\">region</th>"));
+    assert!(page.contains("<th scope=\"col\">Region</th>"));
     assert!(page.contains("<td class=\"num\">150</td>"));
     // The card already shows the title, so the embedded spec does not repeat it.
     assert!(!page.contains("\"title\":\"Title h\""));
@@ -1020,7 +1022,7 @@ fn data_table_stops_at_200_rows_and_says_so() {
 fn dashboard_charts_get_the_same_summary_and_table() {
     let dash = dashboard(vec![placed(0, 0, 6, 4, "Top")]);
     let page = html_dashboards("R", &[dash], &Scripts::Cdn).unwrap();
-    assert!(page.contains("role=\"img\" aria-label=\"Bar chart: total_revenue by region."));
+    assert!(page.contains("role=\"img\" aria-label=\"Bar chart: Total revenue by Region."));
     assert!(page.contains("<details class=\"data\">"));
 }
 
@@ -1229,7 +1231,7 @@ fn kpi_shows_one_big_number() {
     let rendered = prepare(&visual("k", ChartType::Kpi, e), &[data]).unwrap();
     assert_eq!(rendered.spec["layer"][0]["mark"]["type"], "text");
     assert!(svg::render(&rendered).unwrap().contains(">1234.5<"));
-    assert_eq!(crate::chart_summary(&rendered), "sum_revenue: 1234.5.");
+    assert_eq!(crate::chart_summary(&rendered), "Sum revenue: 1234.5.");
 }
 
 #[test]
@@ -1305,7 +1307,7 @@ fn combo_draws_bars_and_a_line_on_its_own_axis() {
     );
     assert!(
         crate::chart_summary(&rendered)
-            .starts_with("Combo chart: amount (bars) and margin (line) by step.")
+            .starts_with("Combo chart: Amount (bars) and Margin (line) by Step.")
     );
 }
 
@@ -1370,7 +1372,7 @@ fn boxplot_uses_raw_values() {
     assert_eq!(rendered.spec["mark"]["type"], "boxplot");
     let svg = svg::render(&rendered).unwrap();
     assert_eq!(svg.matches("<circle").count(), 1, "40 is an outlier: {svg}");
-    assert!(crate::chart_summary(&rendered).starts_with("Box plot: revenue by region. 2 groups."));
+    assert!(crate::chart_summary(&rendered).starts_with("Box plot: Revenue by Region. 2 groups."));
 }
 
 #[test]
@@ -1400,7 +1402,7 @@ fn kpi_gauge_fills_a_half_circle_up_to_the_value() {
     let svg = svg::render(&rendered).unwrap();
     assert_eq!(svg.matches("<path").count(), 2, "track and fill: {svg}");
     assert!(svg.contains(">100<"));
-    assert_eq!(crate::chart_summary(&rendered), "total: 73. Gauge to 100.");
+    assert_eq!(crate::chart_summary(&rendered), "Total: 73. Gauge to 100.");
 }
 
 fn shapes_data() -> RecordBatch {
@@ -1446,7 +1448,7 @@ fn svg_map_fills_shapes_on_a_viridis_scale() {
     let text = svg::render(&prepare(&shapes_visual(), &[shapes_data()]).unwrap()).unwrap();
     assert_eq!(text.matches("stroke-width=\"0.75\"").count(), 2, "{text}");
     assert!(text.contains("fill=\"#440154\"") && text.contains("fill=\"#fde725\""));
-    assert!(text.contains(">total</text>"));
+    assert!(text.contains(">Total</text>"));
 }
 
 #[test]
@@ -1721,7 +1723,7 @@ fn a_money_format_reaches_every_chart_and_output() {
     assert!(label.unwrap().contains("'B'"), "{label:?}");
     assert_eq!(
         rendered.spec["encoding"]["tooltip"][1],
-        json!({"field": "__text1", "type": "nominal", "title": "total_revenue"})
+        json!({"field": "__text1", "type": "nominal", "title": "Total revenue"})
     );
     assert!(crate::chart_summary(&rendered).contains("Highest: North $56,015,341,610.73"));
     assert!(crate::html::data_table(&rendered.table).contains("$2,500,000.00"));
@@ -1733,7 +1735,7 @@ fn a_count_and_a_share_of_100_percent_are_not_money() {
     let mut v = money(ChartType::Bar);
     v.measures[0].agg = Aggregate::Count;
     let rendered = prepare(&v, &[regions()]).unwrap();
-    assert!(!rendered.spec.to_string().contains("labelExpr"));
+    assert!(!rendered.spec.to_string().contains("\"$\""));
 
     let mut v = money(ChartType::Bar);
     v.measures[0].alias = Some("revenue".into());
@@ -1746,4 +1748,64 @@ fn a_count_and_a_share_of_100_percent_are_not_money() {
         json!({"format": ".0%"})
     );
     assert!(!svg::render(&rendered).unwrap().contains(">$"));
+}
+
+#[test]
+fn large_numbers_on_an_axis_are_short_without_a_format() {
+    let data = batch(vec![
+        (
+            "region",
+            Arc::new(StringArray::from(vec!["North", "South"])) as ArrayRef,
+        ),
+        (
+            "sum_net_amount",
+            Arc::new(Float64Array::from(vec![2e9, 1.2e9])) as ArrayRef,
+        ),
+    ]);
+    let v = visual("big", ChartType::Bar, enc("region", "sum_net_amount"));
+    let rendered = prepare(&v, &[data]).unwrap();
+    let label = &rendered.spec["encoding"]["y"]["axis"]["labelExpr"];
+    let label = label.as_str().unwrap();
+    assert!(
+        label.starts_with("abs(datum.value) >= 1000000 ?") && label.ends_with(": datum.label"),
+        "{label}"
+    );
+    let svg = svg::render(&rendered).unwrap();
+    assert!(svg.contains(">2B<") && !svg.contains("2000000000"), "{svg}");
+}
+
+#[test]
+fn a_chart_calls_its_fields_by_readable_or_given_names() {
+    let mut v = visual("n", ChartType::Bar, enc("region", "sum_total_revenue"));
+    v.measures = vec![dv_core::Measure {
+        field: "total_revenue".into(),
+        agg: Aggregate::Sum,
+        alias: None,
+    }];
+    assert_eq!(v.label_of("sum_total_revenue"), "Sum of total revenue");
+    assert_eq!(v.label_of("recipient_name"), "Recipient name");
+    assert_eq!(v.label_of("COVID-19_outlays"), "COVID-19 outlays");
+    assert_eq!(v.label_of("_"), "_");
+
+    v.options
+        .names
+        .insert("sum_total_revenue".into(), "Net <sales>".into());
+    let data = batch(vec![
+        (
+            "region",
+            Arc::new(StringArray::from(vec!["North"])) as ArrayRef,
+        ),
+        (
+            "sum_total_revenue",
+            Arc::new(Float64Array::from(vec![5.0])) as ArrayRef,
+        ),
+    ]);
+    let rendered = prepare(&v, &[data]).unwrap();
+    assert_eq!(rendered.spec["encoding"]["y"]["title"], "Net <sales>");
+    assert_eq!(rendered.spec["encoding"]["y"]["field"], "sum_total_revenue");
+    assert_eq!(rendered.spec["encoding"]["x"]["title"], "Region");
+    let svg = svg::render(&rendered).unwrap();
+    assert!(svg.contains(">Net &lt;sales&gt;<"), "{svg}");
+    assert!(crate::html::data_table(&rendered.table).contains(">Net &lt;sales&gt;<"));
+    assert!(crate::chart_summary(&rendered).starts_with("Bar chart: Net <sales> by Region."));
 }

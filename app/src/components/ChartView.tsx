@@ -112,11 +112,14 @@ export function ChartView({
   spec,
   label,
   showTable = false,
+  tall = false,
   onPick,
 }: {
   spec: Record<string, unknown>;
   label?: string;
   showTable?: boolean;
+  /** A table may grow to the height of the window, less what is around the chart in the builder. */
+  tall?: boolean;
   /**
    * Called when a mark is clicked, with its data row (null for a click on the background) and
    * whether Ctrl, Cmd or Shift was held.
@@ -190,20 +193,25 @@ export function ChartView({
           <div ref={host} aria-hidden="true" className="chart-host w-full overflow-x-auto" />
         </div>
       ) : (
-        <DataTable spec={spec} caption={label} />
+        <DataTable spec={spec} caption={label} tall={tall} />
       )}
       {error && <p role="alert" className="text-sm text-danger">The chart could not be drawn: {error}</p>}
     </div>
   );
 }
 
-/** The values of a chart as an HTML table: an optional caption, sticky headers, zebra rows and right-aligned numbers. */
-function DataTable({ spec, caption }: { spec: Record<string, unknown>; caption?: string }) {
+/**
+ * The values of a chart as an HTML table: an optional caption, sticky headers, zebra rows and
+ * right-aligned numbers. It is as wide as its content, so a row's values stay side by side.
+ */
+function DataTable({ spec, caption, tall }: { spec: Record<string, unknown>; caption?: string; tall: boolean }) {
   const table = useMemo(() => chartTable(spec), [spec]);
   return (
     <div className="flex flex-col gap-1">
-      <div className="max-h-96 overflow-auto rounded border border-border">
-        <table className="w-full border-collapse text-sm text-text">
+      <div
+        className={`w-fit max-w-full overflow-auto rounded border border-border ${tall ? "max-h-[max(24rem,calc(100vh-26rem))]" : "max-h-96"}`}
+      >
+        <table className="border-collapse text-sm text-text">
           {caption && <caption className="caption-top px-2 py-1.5 text-left text-sm font-medium">{caption}</caption>}
           <thead>
             <tr>
@@ -211,9 +219,9 @@ function DataTable({ spec, caption }: { spec: Record<string, unknown>; caption?:
                 <th
                   key={column}
                   scope="col"
-                  className={`sticky top-0 z-10 bg-surface-2 px-2 py-1.5 font-semibold ${table.numeric[index] ? "text-right" : "text-left"}`}
+                  className={`sticky top-0 z-10 bg-surface-2 px-3 py-1.5 font-semibold ${table.numeric[index] ? "text-right" : "text-left"}`}
                 >
-                  {column}
+                  {table.labels[index]}
                 </th>
               ))}
             </tr>
@@ -224,7 +232,7 @@ function DataTable({ spec, caption }: { spec: Record<string, unknown>; caption?:
                 {row.map((cell, index) => (
                   <td
                     key={index}
-                    className={`border-t border-border px-2 py-1 align-top ${table.numeric[index] ? "text-right tabular-nums" : "text-left"}`}
+                    className={`border-t border-border px-3 py-1 align-top ${table.numeric[index] ? "text-right tabular-nums" : "text-left"}`}
                   >
                     {cellText(cell, table.formats[index])}
                   </td>

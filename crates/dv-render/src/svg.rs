@@ -402,9 +402,9 @@ pub fn render(rendered: &Rendered) -> Result<String, RenderError> {
     }
     // Axis titles: bars across have the value along the bottom and the category up the side.
     let (bottom_title, side_title) = if horizontal {
-        (&y.name, &x.name)
+        (table.label(&y.name), table.label(&x.name))
     } else {
-        (&x.name, &y.name)
+        (table.label(&x.name), table.label(&y.name))
     };
     out.push_str(&format!(
         "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n",
@@ -568,7 +568,7 @@ fn render_kpi(rendered: &Rendered) -> Result<String, RenderError> {
         escape_html(&value),
         WIDTH / 2.0,
         HEIGHT / 2.0 + 50.0,
-        escape_html(&y.name)
+        escape_html(table.label(&y.name))
     ));
     Ok(out)
 }
@@ -647,7 +647,7 @@ fn render_histogram(rendered: &Rendered) -> Result<String, RenderError> {
         plot.bottom,
         (plot.left + plot.right) / 2.0,
         HEIGHT - 30.0,
-        escape_html(&x.name),
+        escape_html(table.label(&x.name)),
         (plot.top + plot.bottom) / 2.0
     ));
     Ok(out)
@@ -715,9 +715,9 @@ fn category_frame(
          <text transform=\"translate(18,{:.2}) rotate(-90)\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n",
         (plot.left + plot.right) / 2.0,
         HEIGHT - 30.0,
-        escape_html(x_name),
+        escape_html(table.label(x_name)),
         (plot.top + plot.bottom) / 2.0,
-        escape_html(y_name),
+        escape_html(table.label(y_name)),
         l = plot.left,
         r = plot.right,
         t = plot.top,
@@ -824,7 +824,7 @@ fn render_combo(rendered: &Rendered) -> Result<String, RenderError> {
         "<text transform=\"translate({:.2},{:.2}) rotate(90)\" font-size=\"13\" text-anchor=\"middle\" fill=\"{colour}\">{}</text>\n</svg>\n",
         WIDTH - 22.0,
         (plot.top + plot.bottom) / 2.0,
-        escape_html(&line.name)
+        escape_html(table.label(&line.name))
     ));
     Ok(out)
 }
@@ -1272,12 +1272,12 @@ fn render_map(rendered: &Rendered) -> Result<String, RenderError> {
         out.push_str(&format!(
             "<text x=\"{lx}\" y=\"{}\" font-size=\"12\" font-weight=\"bold\" fill=\"#1f2933\">{}</text>\n",
             TOP + 4.0,
-            escape_html(&color.name)
+            escape_html(table.label(&color.name))
         ));
         if numeric_colour {
             for (n, (t, text)) in [
-                (1.0, tick_text(table, &color.name, cmax)),
-                (0.0, tick_text(table, &color.name, cmin)),
+                (1.0, tick_text(table, &color.name, rounded(cmax))),
+                (0.0, tick_text(table, &color.name, rounded(cmin))),
             ]
             .into_iter()
             .enumerate()
@@ -1531,12 +1531,12 @@ fn render_heatmap(rendered: &Rendered) -> Result<String, RenderError> {
         "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n",
         (plot.left + plot.right) / 2.0,
         HEIGHT - 28.0,
-        escape_html(&x.name)
+        escape_html(table.label(&x.name))
     ));
     out.push_str(&format!(
         "<text transform=\"translate(18,{:.2}) rotate(-90)\" font-size=\"13\" text-anchor=\"middle\" fill=\"#1f2933\">{}</text>\n",
         (plot.top + plot.bottom) / 2.0,
-        escape_html(&y.name)
+        escape_html(table.label(&y.name))
     ));
 
     // Gradient legend with min/max labels.
@@ -1560,18 +1560,18 @@ fn render_heatmap(rendered: &Rendered) -> Result<String, RenderError> {
         "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" fill=\"#1f2933\">{}</text>\n",
         lx + 20.0,
         ly0 + 10.0,
-        escape_html(&tick_text(table, &color.name, hi))
+        escape_html(&tick_text(table, &color.name, rounded(hi)))
     ));
     out.push_str(&format!(
         "<text x=\"{:.2}\" y=\"{:.2}\" font-size=\"12\" fill=\"#1f2933\">{}</text>\n",
         lx + 20.0,
         ly1,
-        escape_html(&tick_text(table, &color.name, lo))
+        escape_html(&tick_text(table, &color.name, rounded(lo)))
     ));
     out.push_str(&format!(
         "<text x=\"{lx:.2}\" y=\"{:.2}\" font-size=\"12\" fill=\"#1f2933\">{}</text>\n",
         ly0 - 8.0,
-        escape_html(&truncate(&color.name, 18))
+        escape_html(&truncate(table.label(&color.name), 18))
     ));
 
     let mut notes = rendered.notes.clone();
@@ -1639,7 +1639,7 @@ fn render_table(rendered: &Rendered) -> Result<String, RenderError> {
             let longest = table.rows[..shown]
                 .iter()
                 .map(|row| cell_text(row, i).chars().count())
-                .chain(std::iter::once(column.name.chars().count()))
+                .chain(std::iter::once(column.label.chars().count()))
                 .max()
                 .unwrap_or(0);
             (longest as f64 * TABLE_CHAR_W + 2.0 * TABLE_PAD).clamp(TABLE_MIN_COL, TABLE_MAX_COL)
@@ -1690,7 +1690,7 @@ fn render_table(rendered: &Rendered) -> Result<String, RenderError> {
         out.push_str(&format!(
             "<text x=\"{tx:.2}\" y=\"{:.2}\" font-size=\"13\" font-weight=\"bold\" text-anchor=\"{anchor}\" fill=\"#1f2933\">{}</text>\n",
             top + 16.0,
-            escape_html(&truncate(&column.name, max_chars))
+            escape_html(&truncate(&column.label, max_chars))
         ));
         x += widths[i];
     }
@@ -1829,7 +1829,25 @@ fn value_text(table: &Table, name: &str, v: f64) -> String {
 fn tick_text(table: &Table, name: &str, v: f64) -> String {
     match table.format_of(name) {
         Some(format) => crate::numfmt::axis_text(format, v),
+        None if v.abs() >= crate::numfmt::AXIS_SHORT_FROM => {
+            crate::numfmt::axis_text(&Default::default(), v)
+        }
         None => fmt_num(v),
+    }
+}
+
+/// To four significant digits: an end of a colour legend is a value of the data, not a round tick.
+fn rounded(v: f64) -> f64 {
+    if v == 0.0 || !v.is_finite() {
+        return v;
+    }
+    let unit = 10f64.powi(v.abs().log10().floor() as i32 - 3);
+    if unit >= 1.0 {
+        (v / unit).round() * unit
+    } else {
+        format!("{v:.*}", (-unit.log10().round()) as usize)
+            .parse()
+            .unwrap_or(v)
     }
 }
 

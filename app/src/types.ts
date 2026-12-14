@@ -51,6 +51,8 @@ export interface ChartOptions {
   legend?: "right" | "bottom" | "none";
   /** How numbers are written, by dataset column. Applies to its values and totals, not to counts. */
   formats?: Record<string, NumberFormat>;
+  /** What the chart calls its fields, by result column (see `labelOf` in model.ts). */
+  names?: Record<string, string>;
   /** KPI: show the number on a half-circle gauge. */
   gauge?: boolean;
   /** KPI gauge: the value at the end of the dial (default: a round number above the value). */

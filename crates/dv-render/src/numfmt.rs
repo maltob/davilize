@@ -11,6 +11,8 @@ use dv_core::{NumberFormat, NumberStyle};
 const UNITS: [(f64, &str); 4] = [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")];
 /// An axis shortens numbers from this size whatever the format says: it has no room for more.
 const AXIS_UNITS: usize = 3;
+/// The smallest of those sizes.
+pub(crate) const AXIS_SHORT_FROM: f64 = 1e6;
 
 /// What goes before a currency's amount. A code without a common symbol is written out.
 fn symbol(format: &NumberFormat) -> String {
@@ -40,7 +42,8 @@ fn decimals(format: &NumberFormat, shortened: bool, axis: bool) -> (usize, bool)
         return (usize::from(d), axis);
     }
     match format.style {
-        _ if axis => (2, true),
+        // Ticks are round numbers; enough digits that close ones never read the same.
+        _ if axis => (6, true),
         _ if shortened => (1, true),
         NumberStyle::Currency if matches!(format.currency(), "JPY" | "KRW") => (0, false),
         NumberStyle::Currency => (2, false),

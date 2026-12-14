@@ -53,7 +53,7 @@ fn refresh_writes_every_format_with_valid_signatures() {
 
     // The table visual now has a native renderer, so it is written like any chart.
     let table_svg = String::from_utf8(read("customer_table.svg")).unwrap();
-    assert!(table_svg.contains("Orders by customer") && table_svg.contains(">customer</text>"));
+    assert!(table_svg.contains("Orders by customer") && table_svg.contains(">Customer</text>"));
     assert_eq!(&read("customer_table.png")[..8], b"\x89PNG\r\n\x1a\n");
     assert_eq!(&read("customer_table.pdf")[..5], b"%PDF-");
     assert!(dir.path().join("customer_table.csv").exists());

@@ -211,6 +211,52 @@ test.describe("building a chart by dragging fields", () => {
     await expect(table.getByRole("cell", { name: /^[\d,.]+%$/ })).toHaveCount(4);
   });
 
+  test("a chart uses readable names, and a field can be given another", async ({ page }) => {
+    await field(page, "region").dragTo(shelf(page, "Columns"));
+    await field(page, "revenue").dragTo(shelf(page, "Rows"));
+    await expect(firstChart(page)).toContainText("Sum of revenue");
+    await expect(page.getByLabel("Chart title")).toHaveAttribute("placeholder", "Sum of revenue by region");
+    await shelf(page, "Rows").getByRole("button", { name: "Edit revenue on Rows" }).click();
+    await page.getByLabel("Name of revenue in the chart").fill("Net sales");
+    await page.keyboard.press("Escape");
+    await expect(firstChart(page)).toContainText("Net sales");
+    await expect(page.getByLabel("Chart title")).toHaveAttribute("placeholder", "Net sales by region");
+    await chartType(page, "table").click();
+    await expect(page.getByRole("region", { name: "Chart" }).getByRole("columnheader")).toHaveText(["Region", "Net sales"]);
+  });
+
+  test("a filter can keep several values, ticked in a list", async ({ page }) => {
+    await field(page, "region").dragTo(shelf(page, "Columns"));
+    await field(page, "revenue").dragTo(shelf(page, "Rows"));
+    await expect(firstChart(page)).toContainText("South");
+    // A text field's filter starts as a choice among its values, and does nothing until one is made.
+    await field(page, "region").dragTo(shelf(page, "Filters"));
+    const editor = page.getByRole("dialog", { name: "Filter on region" });
+    const list = editor.getByRole("listbox", { name: "Values of region" });
+    await expect(list.getByRole("option")).toHaveCount(4);
+    await expect(shelf(page, "Filters")).toContainText("region: choose a value");
+    await expect(firstChart(page)).toContainText("South");
+
+    await list.getByRole("option", { name: "West" }).click();
+    await expect(list.getByRole("option", { name: "West" })).toHaveAttribute("aria-selected", "true");
+    // Typed and entered at once, before the list has caught up.
+    const search = editor.getByRole("combobox", { name: "Find values of region" });
+    await search.fill("nor");
+    await search.press("Enter");
+    await expect(shelf(page, "Filters")).toContainText("region is West or North");
+    await expect(search).toHaveValue("");
+    await expect(firstChart(page)).not.toContainText("South");
+    await expect(firstChart(page)).toContainText("North");
+
+    await editor.getByRole("button", { name: "Remove West" }).click();
+    await expect(shelf(page, "Filters")).toContainText("region is North");
+    // The editor never scrolls sideways.
+    expect(await editor.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await editor.getByRole("button", { name: "Done" }).click();
+    await page.getByRole("button", { name: "Remove region from Filters" }).click();
+    await expect(firstChart(page)).toContainText("South");
+  });
+
   test("a parameter made from a filter value shows its control above the chart", async ({ page }) => {
     await field(page, "region").dragTo(shelf(page, "Columns"));
     await field(page, "revenue").dragTo(shelf(page, "Rows"));
@@ -805,7 +851,7 @@ test.describe("chart types, styles and suggestions", () => {
     await page.getByRole("tab", { name: "Units vs revenue per order" }).click();
     await chartType(page, "histogram").click();
     await expect(shelf(page, "Rows")).toContainText("Count of units");
-    await expect(firstChart(page)).toContainText("units (binned)");
+    await expect(firstChart(page)).toContainText("Units0.0");
   });
 
   test("an empty chart offers starting charts built from the data", async ({ page }) => {
@@ -1032,7 +1078,7 @@ test("a scatter chart over more rows than it can show draws a sample that keeps 
   await expect(page.locator(".vega-embed canvas").first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(/Showing 10000 of 200000 points/).first()).toBeAttached();
   // The description gives the range of what is drawn: the whole file, with the odd price.
-  const described = page.getByRole("img", { name: /n from 0 to 199,?999, price from 100\.5 to 5,?000\.5/ });
+  const described = page.getByRole("img", { name: /N from 0 to 199,?999, Price from 100\.5 to 5,?000\.5/ });
   await expect(described.first()).toBeAttached();
 });
 

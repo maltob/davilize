@@ -174,7 +174,7 @@ pub fn data_table(table: &Table) -> String {
     for column in &table.columns {
         out.push_str(&format!(
             "<th scope=\"col\">{}</th>",
-            escape_html(&column.name)
+            escape_html(&column.label)
         ));
     }
     out.push_str("</tr></thead>\n<tbody>\n");
