@@ -2,7 +2,7 @@
 
 Notable changes to Davilize, newest first. Versions follow [Semantic Versioning](https://semver.org/). The stable surface is the report file format ([docs/reports.md](docs/reports.md#compatibility)) and the command line ([docs/cli.md](docs/cli.md)).
 
-## Unreleased
+## 0.6.5 (2026-12-14)
 
 ### Added
 - A filter's "is one of" condition is a searchable list of the column's values to tick. A filter on a text field starts this way.
