@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "name": "Number formats and field names (0.6.5)",
+  "sources": [
+    {
+      "name": "sales_csv",
+      "type": "file",
+      "path": "sample.csv",
+      "format": "csv"
+    }
+  ],
+  "datasets": [
+    {
+      "name": "sales",
+      "source": "sales_csv"
+    }
+  ],
+  "visuals": [
+    {
+      "id": "money",
+      "title": "Net sales by region",
+      "dataset": "sales",
+      "chart": "bar",
+      "encodings": {
+        "x": "region",
+        "y": "sum_revenue"
+      },
+      "dimensions": [
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum"
+        }
+      ],
+      "filters": [
+        {
+          "field": "product",
+          "op": "in",
+          "values": [
+            "Widget",
+            "Gadget"
+          ]
+        }
+      ],
+      "options": {
+        "formats": {
+          "revenue": {
+            "style": "currency",
+            "currency": "EUR",
+            "decimals": 0,
+            "compact": true
+          }
+        },
+        "names": {
+          "region": "Sales area",
+          "sum_revenue": "Net sales"
+        }
+      }
+    },
+    {
+      "id": "figures",
+      "title": "Figures by product",
+      "dataset": "sales",
+      "chart": "table",
+      "encodings": {},
+      "dimensions": [
+        "product"
+      ],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum"
+        },
+        {
+          "field": "units",
+          "agg": "avg"
+        },
+        {
+          "field": "unit_price",
+          "agg": "max"
+        },
+        {
+          "field": "order_id",
+          "agg": "count"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "formats": {
+          "revenue": {
+            "style": "number",
+            "decimals": 2
+          },
+          "unit_price": {
+            "style": "percent_value",
+            "decimals": 1
+          },
+          "units": {
+            "style": "percent"
+          }
+        },
+        "names": {
+          "avg_units": "Average order"
+        }
+      }
+    },
+    {
+      "id": "total",
+      "title": "Total",
+      "dataset": "sales",
+      "chart": "kpi",
+      "encodings": {
+        "y": "sum_revenue"
+      },
+      "dimensions": [],
+      "measures": [
+        {
+          "field": "revenue",
+          "agg": "sum"
+        }
+      ],
+      "filters": [],
+      "options": {
+        "formats": {
+          "revenue": {
+            "style": "currency"
+          }
+        },
+        "names": {
+          "sum_revenue": "All sales"
+        }
+      }
+    },
+    {
+      "id": "big_regions",
+      "title": "Regions that sold 22 units or more",
+      "dataset": "sales",
+      "chart": "bar",
+      "encodings": {
+        "x": "region",
+        "y": "sum_units"
+      },
+      "dimensions": [
+        "region"
+      ],
+      "measures": [
+        {
+          "field": "units",
+          "agg": "sum"
+        }
+      ],
+      "filters": [
+        {
+          "field": "sum_units",
+          "op": "ge",
+          "values": [
+            22
+          ],
+          "scope": "aggregate"
+        }
+      ]
+    }
+  ],
+  "parameters": []
+}

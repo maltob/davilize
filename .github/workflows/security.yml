@@ -1,0 +1,41 @@
+name: Security
+
+# Known vulnerabilities in the packages we use. Weekly as well, because new ones are found in
+# packages that have not changed here.
+on:
+  push:
+    branches: [main]
+    paths: ["**/Cargo.toml", "Cargo.lock", "app/package.json", "app/package-lock.json", ".github/workflows/security.yml"]
+  pull_request:
+    paths: ["**/Cargo.toml", "Cargo.lock", "app/package.json", "app/package-lock.json", ".github/workflows/security.yml"]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      # Fails on vulnerabilities. Unmaintained packages are listed as warnings.
+      - name: Check
+        run: cargo audit
+
+  npm:
+    name: npm packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check
+        working-directory: app
+        run: npm audit

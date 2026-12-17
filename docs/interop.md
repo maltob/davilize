@@ -4,11 +4,12 @@ Davilize converts reports to and from Tableau and Power BI files. Conversion is
 best effort: whatever the Davilize model cannot express is reported as a warning
 (on stderr in the CLI, in the toast in the app), and the rest still converts.
 
-**Not yet checked against the real applications.** The writers follow the file
-formats as documented and as seen in sample files, and the tests round-trip every
-format through the importers and the engine. Nobody has opened the output in Tableau
-Desktop or Power BI Desktop yet. If one refuses a file, please report it with the
-application's error message.
+**What has been checked in the real applications.** Exported `.pbix` and `.pbit` files
+have been opened in Power BI Desktop, and their totals compared with Davilize's. Power BI
+Project folders have not been opened there, and no export has been opened in Tableau
+Desktop yet: those writers follow the file formats as documented and as seen in sample
+files, and the tests round-trip every format through the importers and the engine. If an
+application refuses a file, please report it with its error message.
 
 ## Commands
 

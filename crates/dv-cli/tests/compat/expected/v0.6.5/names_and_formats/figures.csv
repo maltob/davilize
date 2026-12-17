@@ -1,0 +1,4 @@
+product,sum_revenue,avg_units,max_unit_price,count_order_id
+Gadget,630.0,3.5,30.0,6
+Gizmo,1287.0,2.1666666666666665,99.0,6
+Widget,762.5,7.625,12.5,8

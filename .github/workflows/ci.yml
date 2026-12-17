@@ -51,6 +51,10 @@ jobs:
           npm ci
           npm run build
 
+      - name: Test frontend
+        working-directory: app
+        run: npm test
+
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
