@@ -1,6 +1,7 @@
 {
   "name": "davilize-app",
   "version": "0.6.5",
+  "license": "Apache-2.0",
   "private": true,
   "scripts": {
     "dev": "vite",

@@ -4,6 +4,9 @@ Notable changes to Davilize, newest first. Versions follow [Semantic Versioning]
 
 ## Unreleased
 
+### Added
+- Davilize is licensed under the Apache License 2.0. Downloads include the licence and the notices of the software they contain.
+
 ### Fixed
 - Updated packages with known vulnerabilities: `serde_json` (crafted JSON could crash the program), and `p521` and `curve25519-dalek` (used for SFTP).
 

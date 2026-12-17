@@ -36,6 +36,7 @@ jobs:
           cp target/release/davilize* dist/ 2>/dev/null || true
           rm -f dist/*.d dist/*.pdb
           cp -r examples dist/examples
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES.txt dist/
           ls dist
 
       - uses: actions/upload-artifact@v4

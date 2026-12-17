@@ -131,3 +131,7 @@ bash scripts/build-site.sh       # writes ./site
 Browser tests (Playwright, in `app/e2e`) open the built site and check the sample, a join, calculated fields, a SQLite source, every export format, a Tableau and Power BI import, persistence across a reload, and working offline with no requests to other sites. After `bash scripts/build-site.sh`, run `cd app && npx playwright test`; add `PW_CHANNEL=chrome` to use an installed Chrome instead of downloading a browser.
 
 The `Web site` workflow builds the same folder, runs the browser tests, and deploys it to GitHub Pages on every push to `main`. In the repository settings, set Pages to deploy from GitHub Actions.
+
+## Licence
+
+Davilize is licensed under the [Apache License 2.0](LICENSE). The packages and data it contains are listed, with their licences, in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). After changing a dependency, write that file again with `python scripts/third-party-notices.py`; it stops if a package has a licence that hasn't been looked at.

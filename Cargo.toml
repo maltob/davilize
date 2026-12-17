@@ -5,6 +5,7 @@ members = ["crates/dv-core", "crates/dv-sql", "crates/dv-engine", "crates/dv-ren
 [workspace.package]
 version = "0.6.5"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]

@@ -51,3 +51,7 @@ bash.exe.stackdump
 
 # DuckDB extensions for the web version (scripts/fetch-duckdb-extensions.sh)
 /app/public/duckdb-extensions/
+
+# Local scratch files and Claude Code settings
+/scratch-pbi/
+/.claude/

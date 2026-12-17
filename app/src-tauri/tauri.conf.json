@@ -28,6 +28,13 @@
     "active": true,
     "targets": "all",
     "publisher": "Davilize contributors",
+    "copyright": "Copyright 2026 Davilize contributors",
+    "license": "Apache-2.0",
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE": "NOTICE",
+      "../../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
     "category": "Business",
     "shortDescription": "Local-first business intelligence",
     "longDescription": "Design reports and dashboards over CSV, Parquet, Arrow, JSON, SQLite and PostgreSQL data, export them, and publish them.",

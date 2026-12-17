@@ -48,6 +48,8 @@ bash scripts/fetch-duckdb-extensions.sh
 mkdir -p "$SITE"
 find "$SITE" -mindepth 1 -delete
 cp -r app/dist/. "$SITE/"
+cp LICENSE THIRD-PARTY-NOTICES.txt "$SITE/"
+cp NOTICE "$SITE/NOTICE.txt"
 touch "$SITE/.nojekyll"
 
 # 5. HTML renderings of the examples that need no database. They come from the davilize CLI, whose
